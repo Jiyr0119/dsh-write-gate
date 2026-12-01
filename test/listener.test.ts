@@ -1,0 +1,229 @@
+/**
+ * The Host adapter: policy gating, decision shaping, and composition with whatever the rest
+ * of the `tools/pre-execute` waterfall returns.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { installGate } from '../src/index'
+
+/** The listener shape `installGate` registers. */
+type Listener = (
+  exec: { name: string; arguments?: unknown; agent?: unknown; callId?: unknown },
+  next: () => Promise<unknown>,
+) => Promise<{ kind: string; reason?: string; displayReason?: { en: string; [locale: string]: string } }>
+
+/** A captured listener that can also replay observation events into the plugin. */
+type Emitter = Listener & { emit: (event: string, ...args: unknown[]) => void }
+
+/** Stub Cordis context that captures the registered `tools/pre-execute` listener. */
+function mount(
+  options: {
+    approval?: unknown
+    config?: Record<string, unknown>
+    services?: Record<string, unknown>
+  } = {},
+): Emitter {
+  let listener: Listener | undefined
+  const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>()
+  const ctx = {
+    get: (name: string) =>
+      name === 'approval' ? options.approval : options.services?.[name],
+    on: (event: string, fn: (...args: unknown[]) => unknown) => {
+      const list = handlers.get(event) ?? []
+      list.push(fn)
+      handlers.set(event, list)
+      if (event === 'tools/pre-execute') listener = fn as Listener
+      return () => {
+        handlers.delete(event)
+        if (event === 'tools/pre-execute') listener = undefined
+      }
+    },
+    effect: (fn: () => unknown) => {
+      fn()
+    },
+  }
+  installGate(ctx as unknown as Context, options.config ?? { enabled: true })
+  if (listener === undefined) throw new Error('installGate did not register a listener')
+  const emitter = listener as Emitter
+  emitter.emit = (event, ...args) => {
+    for (const fn of handlers.get(event) ?? []) fn(...args)
+  }
+  return emitter
+}
+
+const allow = () => Promise.resolve({ kind: 'allow' })
+const call = { name: 'write', arguments: { file_path: 'src/a.ts', content: 'hello\n' }, agent: { session: { id: 's1' } } }
+
+describe('installGate / policy', () => {
+  it('asks with localized text when the approval policy is ask', async () => {
+    const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, allow)
+    expect(decision.kind).toBe('ask')
+    expect(decision.reason).toBe('write-gate: write src/a.ts')
+    expect(decision.displayReason?.en).toContain('+ hello')
+  })
+
+  it('stands aside when the session policy is never, instead of failing the call closed', async () => {
+    const next = vi.fn(allow)
+    const decision = await mount({ approval: { overrideOf: () => 'never' } })(call, next)
+    expect(decision.kind).toBe('allow')
+    expect(next).toHaveBeenCalledOnce()
+  })
+
+  it('falls back to the service policy default when the session logged no override', async () => {
+    const never = await mount({ approval: { config: { policy: 'never' } } })(call, allow)
+    expect(never.kind).toBe('allow')
+    const ask = await mount({ approval: { config: { policy: 'ask' } } })(call, allow)
+    expect(ask.kind).toBe('ask')
+  })
+
+  it('treats a missing override and a missing default as ask', async () => {
+    const decision = await mount({ approval: {} })(call, allow)
+    expect(decision.kind).toBe('ask')
+  })
+
+  it('stands aside without an approval seam', async () => {
+    expect((await mount()(call, allow)).kind).toBe('allow')
+  })
+
+  it('stands aside without an agent to route the question through', async () => {
+    const headless = { name: 'write', arguments: { file_path: 'src/a.ts', content: 'x' } }
+    expect((await mount({ approval: { overrideOf: () => 'ask' } })(headless, allow)).kind).toBe('allow')
+  })
+
+  it('stands aside when the gate is disabled', async () => {
+    expect((await mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: false } })(call, allow)).kind).toBe('allow')
+  })
+})
+
+describe('installGate / composition', () => {
+  it('appends its preview to a downstream ask and keeps that ask', async () => {
+    const downstream = () =>
+      Promise.resolve({
+        kind: 'ask',
+        reason: 'auto review denied tool "write": too broad',
+        displayReason: { en: 'Auto review denied.', zh: '自动审查拒绝。' },
+      })
+    const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, downstream)
+    expect(decision.kind).toBe('ask')
+    expect(decision.reason).toBe('auto review denied tool "write": too broad')
+    expect(decision.displayReason?.en).toContain('Auto review denied.')
+    expect(decision.displayReason?.en).toContain('+ hello')
+    expect(decision.displayReason?.zh).toBe('自动审查拒绝。')
+  })
+
+  it('accepts a plain-string displayReason from downstream', async () => {
+    const downstream = () => Promise.resolve({ kind: 'ask', reason: 'r', displayReason: 'plain text' })
+    const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, downstream)
+    expect(decision.displayReason?.en).toContain('plain text')
+    expect(decision.displayReason?.en).toContain('+ hello')
+  })
+
+  it('passes a downstream denial through untouched', async () => {
+    const deny = () => Promise.resolve({ kind: 'deny', reason: 'downstream said no' })
+    expect(await mount({ approval: { overrideOf: () => 'ask' } })(call, deny)).toEqual({ kind: 'deny', reason: 'downstream said no' })
+  })
+
+  it('shows a diff when the filesystem can read the target', async () => {
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.resolve({ target: 'a.ts' }),
+        stat: () => Promise.resolve({ type: 'file', size: 4 }),
+        readText: () => Promise.resolve('a\nb\n'),
+      },
+    }
+    const call = { name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session: { id: 's1' } } }
+    const decision = await mount({ approval: { overrideOf: () => 'ask' }, services })(call, allow)
+    expect(decision.displayReason?.en).toContain('~ a.ts: 2 → 2 lines')
+    expect(decision.displayReason?.en).toContain('+X')
+  })
+
+  it('falls back to the cheap preview when the read fails', async () => {
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.reject(new Error('FS_NOT_FOUND')),
+      },
+    }
+    const call = { name: 'write', arguments: { file_path: 'a.ts', content: 'a\n' }, agent: { session: { id: 's1' } } }
+    const decision = await mount({ approval: { overrideOf: () => 'ask' }, services })(call, allow)
+    expect(decision.kind).toBe('ask')
+    expect(decision.displayReason?.en).toContain('+ content: 1 lines')
+  })
+
+  it('does not read the target when downstream already denies', async () => {
+    const read = vi.fn(() => Promise.resolve('a\n'))
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.resolve({ target: 'a.ts' }),
+        stat: () => Promise.resolve({ type: 'file', size: 2 }),
+        readText: read,
+      },
+    }
+    const deny = () => Promise.resolve({ kind: 'deny', reason: 'no' })
+    const decision = await mount({ approval: { overrideOf: () => 'ask' }, services })(call, deny)
+    expect(decision).toEqual({ kind: 'deny', reason: 'no' })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('previews an apply_patch from its real `input` argument', async () => {
+    const patch = {
+      name: 'apply_patch',
+      arguments: { input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch' },
+      agent: { session: { id: 's1' } },
+    }
+    const decision = await mount({ approval: { overrideOf: () => 'ask' } })(patch, allow)
+    expect(decision.displayReason?.en).toContain('patch: 6 lines')
+    expect(decision.displayReason?.en).toContain('*** Update File: src/a.ts')
+  })
+})
+
+describe('installGate / remembered approvals', () => {
+  const agent = { session: { id: 's-remember' } }
+  const call = { callId: 'c1', name: 'write', arguments: { file_path: 'a.ts', content: 'x' }, agent }
+  const remembered = () => mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true } })
+
+  /** Replay the audit pair the platform appends for one ask. */
+  function settle(gate: Emitter, outcome: string, callId = 'c1', requestId = 'r1'): void {
+    gate.emit('session/event', agent.session, { type: 'approval/asked', data: { id: requestId, callId, toolName: 'write' } })
+    gate.emit('session/event', agent.session, { type: 'approval/decided', data: { id: requestId, outcome } })
+  }
+
+  it('stops asking once this session granted the same tool and path', async () => {
+    const gate = remembered()
+    expect((await gate(call, allow)).kind).toBe('ask')
+    settle(gate, 'allowed-once')
+    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('allow')
+  })
+
+  it('keeps asking after the user rejected it', async () => {
+    const gate = remembered()
+    await gate(call, allow)
+    settle(gate, 'rejected')
+    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('ask')
+  })
+
+  it('keeps asking for apply_patch, which names several files', async () => {
+    const gate = remembered()
+    const patch = { callId: 'p1', name: 'apply_patch', arguments: { input: '*** Update File: a.ts\n@@\n-x\n+y' }, agent }
+    expect((await gate(patch, allow)).kind).toBe('ask')
+    settle(gate, 'allowed-once', 'p1', 'r2')
+    expect((await gate({ ...patch, callId: 'p2' }, allow)).kind).toBe('ask')
+  })
+
+  it('never remembers unless the setting is on', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'ask' } })
+    await gate(call, allow)
+    settle(gate, 'allowed-once')
+    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('ask')
+  })
+
+  it('does not leak a grant into another session', async () => {
+    const gate = remembered()
+    await gate(call, allow)
+    settle(gate, 'allowed-once')
+    const other = { ...call, callId: 'c3', agent: { session: { id: 's-other' } } }
+    expect((await gate(other, allow)).kind).toBe('ask')
+  })
+})

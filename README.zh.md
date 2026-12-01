@@ -11,13 +11,21 @@
 ## 它能做什么
 
 - **拦截三个写文件工具** — `write`、`edit`、`apply_patch` 可配置;其它工具原样放行。
-- **在询问里带上有限预览** — 审批文案包含紧凑预览:行数/字节 + 新内容前几行(`+ …`)、`edit` 的新旧两侧
-  (`- 旧` / `+ 新`),或补丁头部。
+- **在询问里带真 diff** — `write` 与 `edit` 会读当前文件,渲染有界的行级 unified diff
+  (`@@ -a,b +c,d @@` + 上下文行):问题从「要写入什么」变成「改了什么」。新建文件、超大/二进制/读不到
+  的目标,或慢盘,一律回退到紧凑摘要。
 - **路径白名单** — `docs/**`、`*.md`、`src/generated/**` 等;匹配会按路径后缀尝试,所以
-  `/repo/docs/a.md` 这类绝对路径同样覆盖。
+  `/repo/docs/a.md` 这类绝对路径同样覆盖;用 `..` 爬出目录的路径永远不匹配。补丁则要求它点名的**每个**
+  文件都命中白名单才放行。
 - **与其它策略叠加** — 先调用 `next()`;如果下游(权限预设、auto review)已经拒绝或取消,保持它的判决、
-  不弹窗。
-- **永不 fail-closed** — 没有审批通道或没有 agent(headless 运行)时直接让行,而不是把工具卡死。
+  不弹窗;下游已经在 ask 时保留它的理由,只把本插件的预览拼上去。
+- **会话内记住授权(可选)** — 平台只给 `allowed-once`;打开 `rememberApprovals` 后,闸门会记住「这个工具 +
+  这个路径已放行」,本会话内不再重复询问。默认关闭 —— 它用「静默重复」换「少点几次」。
+- **审计 tab** — 右侧栏一个 tab,列出本会话闸门问过什么、每次怎么结束(等待决定 / 放行 / 拒绝 / 已记忆),
+  数据由插件自己的 `writeGate` Remote 提供。
+- **审批卡片里的 diff 详情** — 卡片标题仍是纯文本预览;详情槽位把同一处改动渲染成结构化 hunk:
+  旧/新行号双栏、`+` 绿 / `-` 红、每个 hunk 可折叠。
+- **永不 fail-closed** — 没有审批通道、没有 agent,或审批策略不是交互式时,直接让行,而不是把工具卡死。
 
 ## 安装
 
@@ -26,6 +34,10 @@ dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
 然后在 DSH 设置 → 插件 → Write Gate 里把 `enabled` 打开(默认关闭是刻意的)。
+
+> 闸门只在**交互式审批策略**下才会有弹窗。权限预设 `danger-full-access` 对应 `approval: never`,它会在不
+> 弹窗的情况下直接拒绝每个请求 —— 本插件此时让行,而不是让你的写入变成莫名其妙的 `APPROVAL_REJECTED`。
+> 想要真正弹窗,请把权限预设切到 `workspace-write`(或任何 `approval: ask` 的预设)。
 
 > 桌面应用独占自己的 profile,请通过应用内插件管理器安装,而不是 CLI。
 
@@ -37,6 +49,7 @@ dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 | `tools` | `["write","edit","apply_patch"]` | 需要审批的工具名 |
 | `allowPaths` | `[]` | 免审批 glob(`docs/**`、`*.md`、…) |
 | `previewChars` | `400` | 审批文案里预览的字符预算 |
+| `rememberApprovals` | `false` | 本会话内同一「工具 + 路径」放行后不再询问 |
 
 四个字段都是 `.volatile()`,改了即时生效,无需重挂载。
 
@@ -47,8 +60,10 @@ dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
         │
         ▼
 tools/pre-execute waterfall  ──►  本插件(prepend)
-        │                          planGate():工具过滤 → 白名单 → 预览
+        │                          canPrompt():审批通道 + agent + `ask` 策略
+        │                          planGate():工具过滤 → 白名单 → 摘要
         │                          先 next(),只有下游放行时才 ask
+        │                          确认要问之后,才读目标文件并生成 diff
         ▼
 approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 取消
         │
@@ -62,29 +77,39 @@ approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 
 
 | 层级 | 行为 |
 |---|---|
-| 失败方向 | 自己从不拒绝;没有审批通道/agent 时让行 |
-| 顺序 | 先 `next()`;下游拒绝优先,且跳过弹窗 |
+| 失败方向 | 自己从不拒绝;没有审批通道、没有 agent、没有交互式策略时让行 |
+| 顺序 | 先 `next()`;下游拒绝优先且跳过弹窗,下游的 ask 保留原文案 |
 | 预览预算 | `previewChars`(80–4000)限制进入审批文案的内容 |
-| 路径匹配 | 后缀感知的 glob;`*` 不跨 `/`,`**` 跨 |
+| 预览读取 | 只有下游放行后才读一次目标文件;≤96 KiB、≤1.5 s、随 `exec.signal` 取消,任何失败都回退摘要 |
+| 记忆授权 | 以「会话 + 工具 + 路径」为键,依据已提交的 `approval/asked`/`approval/decided` 审计对学习;不落盘、不记忆 `apply_patch`、默认关闭 |
+| 路径匹配 | 后缀感知的 glob;`*` 不跨 `/`,`**/` 只跨整段目录,`..` 永不匹配 |
 | 范围 | 只有 Host 半区 —— 没有浏览器 bundle、没有 DOM、没有样式漂移 |
+
+> 这是审批闸门,不是沙箱。用别的方式写文件的工具(例如 `bash` 的 heredoc)不在覆盖范围内;它做到的是让
+> `write` / `edit` / `apply_patch` 在执行前可见,仅此而已。
 
 ## 开发
 
 ```bash
 pnpm install
-pnpm test        # 25 个用例:策略、glob、预览、Config
+pnpm test        # 101 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
 pnpm typecheck
-pnpm build       # lib/index.js(host-only ESM)
-pnpm smoke       # 加载产物并驱动监听器:pass / ask / allowlist / disabled / headless
+pnpm build       # lib/index.js(Host ESM)+ lib/client.js(浏览器 bundle)
+pnpm smoke       # Host:pass / ask / allowlist / 穿透路径 / disabled / headless / 非交互策略 /
+                 # 补丁预览 / diff / 补丁白名单 / 记忆;Client:tab、槽位与 Remote 挂载
 ```
 
-平台事实(`exec` 形状、判决形状、`ask` → approval 的路径)与路线图见 [`docs/design.md`](docs/design.md):
-真实 diff 预览、`apply_patch` 路径解析、会话级「本次全部放行」。
+平台事实(`exec` 形状、判决形状、`ask` → approval 的路径、浏览器半区)见 [`docs/design.md`](docs/design.md);
+已交付与下一步(结构化 diff 详情、hunk 折叠)见 [`ROADMAP.md`](ROADMAP.md)。
 
 ## 已知限制
 
 - 审批文案是纯文本且宽度受限;在审批卡片开放自定义 slot 之前,没有富 diff 视图。
-- `apply_patch` 的入参是补丁而不是 `file_path`,只能整体审批。
+- `apply_patch` 的入参是补丁而不是 `file_path`:预览就是补丁本身(列出并校验涉及的文件),而不是拿当前文件
+  重建出来的 diff。
+- diff 需要目标可读:超过 96 KiB、二进制、文件系统慢或出错、或该 profile 没有 `ctx.fs` 时,显示摘要预览。
+- 审计 tab 与卡片详情属于浏览器半区:需要右侧栏与审批卡片都在组合里。它们是只读的,缺失也不影响闸门本身。
+- 审批完全交给平台席位:如果会话的审批策略是 `never`,根本没有弹窗可弹,此时插件让行而不是把调用判死。
 
 ## 许可
 

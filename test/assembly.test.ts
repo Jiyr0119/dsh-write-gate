@@ -18,14 +18,14 @@ describe('assembly identity', () => {
     expect(manifest.main).toBe('lib/index.js')
   })
 
-  it('is a host-only package', () => {
+  it('declares a Host bundle and a browser client half', () => {
     const manifest = JSON.parse(read('package.json')) as {
       exports: Record<string, { default: string }>
-      dsh: { bundle?: { patch?: string }, client?: unknown }
+      dsh: { bundle?: { patch?: string }, client?: { platform?: string } }
     }
-    expect(manifest.dsh.client).toBeUndefined()
     expect(manifest.dsh.bundle?.patch).toBe('./cordis.patch.yml')
-    expect(manifest.exports['./client']).toBeUndefined()
+    expect(manifest.dsh.client?.platform).toBe('web')
+    expect(manifest.exports['./client']?.default).toBe('./lib/client.js')
   })
 
   it('quotes the scoped package name in the composition patch', () => {

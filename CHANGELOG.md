@@ -1,5 +1,125 @@
 # Changelog
 
+## [0.6.0] - 2026-12-01
+
+### 新增 Added
+
+- **结构化 diff 详情** — 审批卡片里的详情从「着色纯文本」升级为结构化 hunk:
+  - `host/diff.ts` 先产出 `DiffHunk`(`context` / `add` / `del`,带旧/新行号),再由同一份数据渲染标题用的纯文本,
+    两处不会漂移;
+  - `host/patch.ts` 新增 `parsePatchStructure()`:把补丁拆成文件 + hunk,平台弱编号(裸 `@@`)时按游标顺延;
+  - `PreviewDetail`(`text` + `hunks` + `files` + `truncated`)存入 ledger,`writeGate.detail` 原样返回;
+  - 客户端双栏行号、每个 hunk 可折叠、超预算标 `…`;结构缺失(旧 Host / 无 diff)时退回纯文本。
+
+### 变更 Changed
+
+- 审批卡片标题仍显示纯文本 `displayReason`;结构化数据只走详情槽位,两者同源。
+- client 的 `detail` codec 现在校验 `hunks` / `files` / `truncated`,坏载荷会被拒绝而不是半渲染。
+
+### 测试 Tests
+
+- 101 个用例:diff hunk 的行号/截断/与文本渲染一致性 4 例,补丁结构 3 例,ledger 结构化预览 2 例。
+- `smoke-client`:额外用真实 codec 解析一条带 hunk 的 detail 载荷与一条 audit 载荷。
+
+## [0.5.0] - 2026-12-01
+
+### 新增 Added
+
+- **浏览器半区** — 从 Host-only 变成 Host + Client:
+  - **审计 tab**(右侧栏):列出本会话被闸门问过的调用(时间、工具、路径)与结果
+    (等待决定 / 已放行 / 已拒绝 / 已取消 / 通道不可用 / 会话内已放行);
+  - **审批卡片 diff 详情**:注册平台的 `conversation.approval.detail` 槽位,把 Host 算好的 diff
+    按 `@@` / `+` / `-` 着色渲染(等宽、可滚动);
+  - 两者都通过插件自建的 `writeGate` Typert Remote(`audit` / `detail`)读取,平台只静态挂载内置 namespace,
+    所以契约由本插件手写 contribution 挂载。
+- **`host/ledger.ts`** — 原来只管授权的状态机扩展成会话账本:一次折叠同时维护「授权」与「审计记录」,
+  并缓存最近 40 次预览供卡片详情使用,均带上限。
+
+### 变更 Changed
+
+- 构建产出两个 bundle:`lib/index.js`(Host ESM)与 `lib/client.js`(浏览器 CJS 闭包,交给
+  `window.__ModuleLoader__`);`package.json` 增加 `dsh.client`、`exports["./client"]` 与 `react` peer。
+- vitest 增加标准装饰器预转译(与 tsdown 同一套插件),否则 `@Remote` 在测试里是语法错误。
+- `pnpm smoke` 现在跑两份:Host 行为 + Client bundle 挂载。
+
+### 测试 Tests
+
+- 94 个用例:ledger 的授权/审计/上限 13 例,装配断言改为「Host bundle + Client 半区」。
+- `scripts/smoke-client.mjs`:用桩 `window.__ModuleLoader__` 加载真实 bundle,断言 tab 定义、
+  `sidebar.right.pane.tab` / `.title` / `conversation.approval.detail` 三个槽位,以及 `audit` / `detail`
+  两条 Remote 描述符。
+
+## [0.4.0] - 2026-12-01
+
+### 新增 Added
+
+- **会话内记忆授权** — 新设置 `rememberApprovals`(默认 `false`)。打开后,同一 `(session, tool, path)` 被
+  放行过一次,本会话内不再重复询问。平台只给 `allowed-once`(没有 allow-always),所以这份记忆由插件自己
+  承担:它不去复制平台的 `serviceAsk`,而是订阅 `session/event`,从已提交的 `approval/asked` /
+  `approval/decided` 审计对里学习;只在 `allowed-once` 时落成授权,拒绝/取消不收。`apply_patch` 一次动多个
+  文件,永不记忆;授权是内存态(`WeakMap`),不落盘,重载或换会话即失效。
+
+### 变更 Changed
+
+- 新增 `host/grants.ts`(纯状态机):call id → 审批 id → 结果两段关联,带容量上限,不依赖 Cordis 即可单测。
+- 设置项变为 5 个,均仍为 `.volatile()`。
+
+### 测试 Tests
+
+- 89 个用例:新增授权状态机 8 例、监听器的「记住/拒绝后重问/不跨会话/开关关闭仍问/`apply_patch` 不记忆」5 例。
+- `smoke`:追加「已放行的工具+路径在同会话内不再询问」。
+
+## [0.3.0] - 2026-12-01
+
+### 新增 Added
+
+- **真 diff 预览** — 审批文案不再是「新内容前几行」,而是 old→new 的行级 unified diff:`write` 覆写与 `edit`
+  都会读当前文件、按意图算出结果,再渲染带 `@@ -a,b +c,d @@` 与上下文行的 hunk。新增 `host/diff.ts`
+  (纯函数:前后缀裁剪 + LCS,超界退化为整体替换块)。
+- **`apply_patch` 的路径白名单** — 从 `*** Update File:` / `*** Add File:` / `*** Delete File:` /
+  `*** Move to:` 解析全部路径,全部命中 `allowPaths` 才整体放行;预览里列出本次补丁涉及的文件。
+- **有界读取** — 每次 diff 前先 `stat`(`ctx.fs`),超过 96 KiB、非普通文件、二进制、读取失败或超过
+  1.5 s 一律回退到旧的摘要预览;读取只在「下游已放行、确实要问用户」时才发生,且随 `exec.signal` 取消。
+- **`no change` 提示** — 目标内容与将要写入的内容一致时,文案直接说明,不再渲染空 hunk。
+
+### 变更 Changed
+
+- 预览逻辑拆成 `host/diff.ts`(行 diff)、`host/patch.ts`(补丁解析/预览)、`host/enrich.ts`(读文件 + 组装),
+  仍全部是纯函数或注入端口的模块,不依赖 Cordis 即可单测。
+
+### 测试 Tests
+
+- 76 个用例:新增 diff 引擎(裁剪/插入/宏块退化/预算/CRLF)、补丁解析与预算、enrich 的读写回退与超时、
+  监听器的 diff 集成与「下游拒绝时不读文件」。
+- `smoke`:追加「可读目标被 diff」与「补丁全部命中白名单则放行」两条。
+
+## [0.2.1] - 2026-12-01
+
+### 修复 Fixed
+
+- **非交互审批策略下不再静默失败** — `danger-full-access` 预设把会话策略固定成 `approval: never`,平台会在
+  不弹窗的情况下把 `ask` 判成 `rejected`(模型看到的是「用户拒绝了工具」,而用户根本没被问)。现在用公开的
+  `approval.overrideOf(session)` 读取会话策略,不是 `ask` 就让行,与「永不 fail-closed」的承诺一致。
+- **`apply_patch` 预览读错字段** — 平台 schema 的补丁文本在 `input` 里,不是 `patch`;此前预览永远退化成
+  JSON 转义后的单行文本。两个字段现在都接受,真实入参能显示补丁头与行数。
+- **不再吞掉下游的 ask** — 当 `next()` 已经返回 `ask`(例如 auto review 拒绝后请用户决定)时,保留它的
+  `reason` 与文案,只把本插件的预览追加到 `displayReason`,不再整体覆盖。
+- **路径白名单不能被 `..` 绕过** — `docs/../.env` 之前会命中 `docs/**`;含 `..` 段的路径现在一律不免审批。
+- **`displayReason` 按契约传本地化文本** — 由裸字符串改为 `{ en: … }`,与 `dsh-tools` 的
+  `PreToolDecision` 对齐(纯字符串虽被客户端原样接受,但不符合契约)。
+
+### 变更 Changed
+
+- glob 语义修正:`a/**/b` 只跨整段目录,不再匹配 `a/xb`。
+- 预览截断不再切断 UTF-16 代理对(emoji)。
+- 移除 `exports["./src/*"]`:它指向未随包发布的文件。
+
+### 测试 Tests
+
+- 42 个用例:新增监听器组合用例(策略判定、下游 ask 合并、`apply_patch` 真实入参),以及 `..` 穿透、
+  `a/**/b` 边界、代理对截断。
+- `smoke`:8 条路径(pass / ask / allowlist / 穿透路径 / disabled / headless / 非交互策略 / 补丁预览)。
+
 ## [0.2.0] - 2026-12-01
 
 ### 新增 Added

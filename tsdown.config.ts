@@ -1,16 +1,64 @@
 /**
- * tsdown build: a single plain-node ESM artifact (`lib/index.js`).
+ * tsdown build: Host half (`lib/index.js`, plain-node ESM) + browser client bundle
+ * (`lib/client.js`, a CommonJS closure handed to `window.__ModuleLoader__`).
  *
- * This plugin is host-only: it installs a `tools/pre-execute` waterfall listener and has no
- * browser bundle. Platform packages stay external — the DSH runtime resolves them from the
- * install tree, and bundling them would duplicate the Cordis/Typert identities.
+ * Two rules this file enforces:
+ *
+ * 1. The bundle id MUST equal the npm package name (with scope); a mismatch mounts nothing.
+ * 2. Platform modules stay external. Bundling `react` or `@deepseek-ai/cordis` would
+ *    duplicate the runtime and break the host's single-instance guarantees.
+ *
+ * The client half imports only relative modules and `react`, so there is nothing to
+ * inline aliasing for; the browser bundle is our code plus the externals above.
  */
+import ts from 'typescript'
 import type { UserConfig } from 'tsdown'
 
 /** Must match `package.json` `name` and `src/shared.ts` `PACKAGE_NAME`. */
 const ID = '@jiyr0119/dsh-write-gate'
 
-const config: UserConfig = {
+/** Loader module-table seed: everything the client may `import` at runtime. */
+const CLIENT_EXTERNALS: readonly string[] = [
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+]
+
+/**
+ * Lower standard TypeScript decorators before bundling.
+ *
+ * DSH's `@Remote` is a standard decorator; rolldown/oxc and esbuild do not downlevel
+ * decorator syntax, and the Host half must run as plain-node ESM.
+ */
+const TYPESCRIPT_MODULE = /^[^?]*\.[cm]?tsx?(?:\?|$)/
+const DECORATOR_SYNTAX = /^\s*@[A-Za-z_$][\w$]*/mu
+const standardDecorators = {
+  name: 'dsh-standard-decorators',
+  transform: {
+    filter: { id: TYPESCRIPT_MODULE },
+    handler(code: string, id: string) {
+      if (!TYPESCRIPT_MODULE.test(id) || !DECORATOR_SYNTAX.test(code)) return
+      const file = id.replace(/\?.*$/su, '')
+      const result = ts.transpileModule(code, {
+        fileName: file,
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2024,
+          module: ts.ModuleKind.ESNext,
+          ...(file.endsWith('x') ? { jsx: ts.JsxEmit.ReactJSX } : {}),
+          sourceMap: true,
+        },
+      })
+      return {
+        code: result.outputText.replace(/\n?\/\/# sourceMappingURL=.*$/mu, '\n'),
+        map: result.sourceMapText,
+      }
+    },
+  },
+}
+
+const nodeLib: UserConfig = {
   name: ID,
   entry: ['src/index.ts'],
   outDir: 'lib',
@@ -19,11 +67,35 @@ const config: UserConfig = {
   target: 'es2022',
   fixedExtension: false,
   dts: false,
+  // Platform packages are resolved by the DSH runtime from the install tree, not by this
+  // package. Bundling them would duplicate protocol objects (especially Typert identity).
   deps: {
-    neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/schemastery'],
+    neverBundle: ['@deepseek-ai/cordis', '@deepseek-ai/dsh-typert-protocol', '@deepseek-ai/schemastery'],
   },
+  plugins: [standardDecorators],
   // Declaration files come from `tsc -p tsconfig.build.json`; never clean `lib` here.
   clean: false,
 }
 
-export default config
+const client: UserConfig = {
+  name: `${ID}/client`,
+  entry: { client: 'src/client/index.tsx' },
+  outDir: 'lib',
+  format: 'cjs',
+  platform: 'browser',
+  dts: false,
+  sourcemap: false,
+  clean: false,
+  deps: { neverBundle: [...CLIENT_EXTERNALS] },
+  define: {
+    'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production'),
+  },
+  outputOptions: {
+    entryFileNames: 'client.js',
+    banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, factory: (require) => {`,
+    footer: 'return module.exports; } });',
+    intro: 'var module = { exports: {} }; var exports = module.exports;',
+  },
+}
+
+export default [nodeLib, client]

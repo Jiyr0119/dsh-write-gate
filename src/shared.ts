@@ -12,6 +12,88 @@ export const DEFAULT_TOOLS: readonly string[] = ['write', 'edit', 'apply_patch']
 /** Default preview budget inside the approval reason. */
 export const DEFAULT_PREVIEW_CHARS = 400
 
+/** Remote namespace the audit surface is mounted under. */
+export const GATE_NAMESPACE = 'writeGate'
+
+/** How one gated call ended, as the audit surface presents it. */
+export type AuditOutcome = 'asked' | 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable' | 'remembered'
+
+/** One audited decision. */
+export interface AuditEntry {
+  /** Wall-clock time the entry was created or settled. */
+  at: number
+  /** Tool that was gated. */
+  tool: string
+  /** Target path, when the tool has exactly one. */
+  path?: string
+  /** Latest known outcome; `asked` while the user still has to decide. */
+  outcome: AuditOutcome
+}
+
+/** Request of the `writeGate.audit` Remote method. */
+export interface AuditRequest {
+  /** Session whose trail is requested. */
+  readonly sessionId: string
+}
+
+/** Result of the `writeGate.audit` Remote method. */
+export interface AuditPayload {
+  /** Oldest first. */
+  readonly entries: readonly AuditEntry[]
+}
+
+/** Kind of one rendered diff line. */
+export type DiffLineKind = 'context' | 'add' | 'del'
+
+/** One line of a unified hunk, with the line numbers it occupies on each side. */
+export interface DiffLine {
+  /** `context` keeps the line, `add` inserts it, `del` removes it. */
+  kind: DiffLineKind
+  /** Line text without its terminator. */
+  text: string
+  /** 1-based line number on the old side; absent for an inserted line. */
+  oldLine?: number
+  /** 1-based line number on the new side; absent for a removed line. */
+  newLine?: number
+}
+
+/** One unified-diff hunk. */
+export interface DiffHunk {
+  /** Rendered header, for example `@@ -12,7 +12,9 @@`. */
+  header: string
+  /** First old-side line covered, 0 for a pure insertion. */
+  oldStart: number
+  /** Old-side line count. */
+  oldCount: number
+  /** First new-side line covered, 0 for a pure deletion. */
+  newStart: number
+  /** New-side line count. */
+  newCount: number
+  /** Body lines in order. */
+  lines: readonly DiffLine[]
+}
+
+/** Structured preview captured for one tool call. */
+export interface PreviewDetail {
+  /** Plain-text preview, exactly what the approval card title shows. */
+  text: string
+  /** Structured hunks when the preview could be expressed as a diff. */
+  hunks?: readonly DiffHunk[]
+  /** Files the call touches, when the tool names them. */
+  files?: readonly string[]
+  /** Whether the preview was cut by the character budget. */
+  truncated?: boolean
+}
+
+/** Request of the `writeGate.detail` Remote method. */
+export interface DetailRequest {
+  /** Tool call whose captured preview is requested. */
+  readonly callId: string
+}
+
+/** Result of the `writeGate.detail` Remote method; empty when nothing was captured. */
+export interface DetailPayload extends PreviewDetail {}
+
 /** Resolved gate policy. */
 export interface GatePolicy {
   /** Master switch; off by default so installing cannot block a session. */
@@ -22,6 +104,8 @@ export interface GatePolicy {
   readonly allowPaths: readonly string[]
   /** Character budget for the preview embedded in the approval reason. */
   readonly previewChars: number
+  /** Remember a granted call for the rest of its session (the platform grants one-shot only). */
+  readonly rememberApprovals: boolean
 }
 
 /** What the listener should do with one call. */
@@ -32,6 +116,9 @@ export interface GatePlan {
   readonly path?: string
   /** Short machine-readable reason (also logged and shown in the approval strip). */
   readonly reason: string
-  /** User-facing text: reason plus the bounded preview. */
+  /**
+   * User-facing text: reason plus the bounded preview. Plain text on purpose — the Host
+   * adapter wraps it into the approval seam's localized-text shape.
+   */
   readonly displayReason: string
 }

@@ -9,6 +9,7 @@
  */
 import { DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from '../shared'
 import type { GatePlan, GatePolicy } from '../shared'
+import { parsePatchPaths, patchText } from './patch'
 
 /** Input of one policy evaluation. */
 export interface PlanGateInput {
@@ -31,6 +32,7 @@ export interface GateConfig {
   readonly tools?: Live<readonly string[]>
   readonly allowPaths?: Live<readonly string[]>
   readonly previewChars?: Live<number>
+  readonly rememberApprovals?: Live<boolean>
 }
 
 /** Normalize a settings field, falling back when the value is unusable. */
@@ -53,7 +55,13 @@ export function resolvePolicy(config: GateConfig): GatePolicy {
     tools: readSetting(config.tools, DEFAULT_TOOLS, (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
     allowPaths: readSetting(config.allowPaths, [], (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
     previewChars: readSetting(config.previewChars, DEFAULT_PREVIEW_CHARS, (value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 80),
+    rememberApprovals: readSetting(config.rememberApprovals, false, (value): value is boolean => typeof value === 'boolean'),
   }
+}
+
+/** Character budget for one preview body, clamped to a readable floor. */
+export function previewBudget(policy: GatePolicy): number {
+  return Math.max(80, Math.floor(policy.previewChars))
 }
 
 /** Assert an object payload. */
@@ -78,10 +86,15 @@ export function globToRegExp(pattern: string): RegExp {
     const char = pattern[index]
     if (char === '*') {
       if (pattern[index + 1] === '*') {
-        source += '.*'
         index += 1
-        // `**/` should also match zero directories.
-        if (pattern[index + 1] === '/') index += 1
+        // `**/` matches zero or more whole directories; it must not swallow a partial
+        // segment, so `a/**/b` matches `a/b` and `a/x/b` but not `a/xb`.
+        if (pattern[index + 1] === '/') {
+          source += '(?:.*/)?'
+          index += 1
+        } else {
+          source += '.*'
+        }
       } else {
         source += '[^/]*'
       }
@@ -106,6 +119,9 @@ export function globToRegExp(pattern: string): RegExp {
  */
 export function matchPath(path: string, pattern: string): boolean {
   const normalized = path.replace(/\\/gu, '/').replace(/^\.\//u, '')
+  // A traversing path may land outside the allowlisted subtree (`docs/../.env`), so it
+  // never matches: the allowlist promises a directory, not a prefix of a longer path.
+  if (normalized.split('/').includes('..')) return false
   const segments = normalized.split('/')
   const regex = globToRegExp(pattern)
   for (let index = 0; index < segments.length; index += 1) {
@@ -129,7 +145,10 @@ function byteSize(text: string): number {
 /** Cut text to the preview budget, marking the cut. */
 export function clip(text: string, budget: number): string {
   if (text.length <= budget) return text
-  return `${text.slice(0, Math.max(0, budget - 1))}…`
+  let cut = Math.max(0, budget - 1)
+  // Never split a surrogate pair: half an emoji renders as a replacement character.
+  if (cut > 0 && /[\uD800-\uDBFF]/u.test(text[cut - 1] ?? '')) cut -= 1
+  return `${text.slice(0, cut)}…`
 }
 
 /** First lines of `text`, prefixed, within the character budget. */
@@ -161,8 +180,10 @@ export function buildPreview(tool: string, args: Record<string, unknown>, budget
     const newText = typeof args.new_string === 'string' ? args.new_string : ''
     return `- ${String(lineCount(oldText))} lines → + ${String(lineCount(newText))} lines\n${excerpt(oldText, '- ', budget / 2)}\n${excerpt(newText, '+ ', budget / 2)}`
   }
-  const patch = typeof args.patch === 'string' ? args.patch : ''
-  if (patch !== '') return `patch: ${String(patch.split('\n').length)} lines\n${excerpt(patch, '', budget)}`
+  // `dsh-tool-fs` declares `apply_patch`'s patch text as `input`; `patch` stays accepted for
+  // a plain host that still sends the older shape.
+  const patch = patchText(args)
+  if (patch !== undefined && patch !== '') return `patch: ${String(patch.split('\n').length)} lines\n${excerpt(patch, '', budget)}`
   return clip(JSON.stringify(args), budget)
 }
 
@@ -180,7 +201,17 @@ export function planGate(input: PlanGateInput): GatePlan | null {
   const path = field(record, 'file_path')
   if (path !== undefined && policy.allowPaths.some((pattern) => matchPath(path, pattern))) return null
 
-  const budget = Math.max(80, Math.floor(policy.previewChars))
+  // `apply_patch` carries no `file_path`; every path its headers name must be allowlisted.
+  const patch = tool === 'apply_patch' ? patchText(record) : undefined
+  const patchPaths = patch === undefined ? [] : parsePatchPaths(patch)
+  if (
+    patchPaths.length > 0 &&
+    patchPaths.every((entry) => policy.allowPaths.some((pattern) => matchPath(entry, pattern)))
+  ) {
+    return null
+  }
+
+  const budget = previewBudget(policy)
   const preview = buildPreview(tool, record, budget)
   const target = path === undefined ? '' : ` ${path}`
   const reason = `write-gate: ${tool}${target}`

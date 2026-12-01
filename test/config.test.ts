@@ -10,6 +10,7 @@ const resolve = (input: Record<string, unknown>) =>
     tools: LiveField<string[]>
     allowPaths: LiveField<string[]>
     previewChars: LiveField<number>
+    rememberApprovals: LiveField<boolean>
   }
 
 describe('Config', () => {
@@ -19,6 +20,7 @@ describe('Config', () => {
     expect(value.tools.get()).toEqual(['write', 'edit', 'apply_patch'])
     expect(value.allowPaths.get()).toEqual([])
     expect(value.previewChars.get()).toBe(400)
+    expect(value.rememberApprovals.get()).toBe(false)
   })
 
   it('keeps explicit values', () => {
@@ -30,7 +32,7 @@ describe('Config', () => {
 
   it('marks every field volatile so settings apply without a remount', () => {
     const dict = (Config as unknown as { dict?: Record<string, { meta?: { volatile?: unknown } }> }).dict
-    for (const key of ['enabled', 'tools', 'allowPaths', 'previewChars']) {
+    for (const key of ['enabled', 'tools', 'allowPaths', 'previewChars', 'rememberApprovals']) {
       expect(dict?.[key]?.meta?.volatile, key).toBeDefined()
     }
   })
