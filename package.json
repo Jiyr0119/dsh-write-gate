@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-write-gate",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DeepSeek Harness 写入前审阅闸门:在 write/edit/apply_patch 真正执行前,用平台审批席位把改动摘要交给用户放行或拒绝 | Pre-write review gate for DSH: asks for approval on write/edit/apply_patch before the tool body runs, with path allowlists and a bounded preview.",
   "license": "MIT",
   "type": "module",
@@ -23,7 +23,8 @@
     "docs",
     "README.md",
     "README.zh.md",
-    "LICENSE"
+    "LICENSE",
+    "ROADMAP.md"
   ],
   "keywords": [
     "deepseek-harness",
