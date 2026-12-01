@@ -1,0 +1,193 @@
+/**
+ * The decision core: given one tool call and the policy, should the platform ask the
+ * user before the tool body runs?
+ *
+ * Everything here is pure and imports nothing, so the policy (tool filter, path
+ * allowlist, preview budget) is unit tested without Cordis, an agent, or a filesystem.
+ *
+ * @module @jiyr0119/dsh-write-gate/host/gate
+ */
+import { DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from '../shared'
+import type { GatePlan, GatePolicy } from '../shared'
+
+/** Input of one policy evaluation. */
+export interface PlanGateInput {
+  /** Tool being executed. */
+  readonly tool: string
+  /** Frozen tool arguments (`exec.arguments`). */
+  readonly args: unknown
+  /** Current policy. */
+  readonly policy: GatePolicy
+  /** Whether an approval channel and an agent exist to route the question to. */
+  readonly canAsk: boolean
+}
+
+/** One settings-like value that may arrive as a plain value or a live getter. */
+type Live<T> = T | { get(): T }
+
+/** The plugin's resolved settings shape. */
+export interface GateConfig {
+  readonly enabled?: Live<boolean>
+  readonly tools?: Live<readonly string[]>
+  readonly allowPaths?: Live<readonly string[]>
+  readonly previewChars?: Live<number>
+}
+
+/** Normalize a settings field, falling back when the value is unusable. */
+export function readSetting<T>(value: unknown, fallback: T, guard: (candidate: unknown) => candidate is T): T {
+  let current: unknown = value
+  if (current !== null && typeof current === 'object' && typeof (current as { get?: unknown }).get === 'function') {
+    try {
+      current = (current as { get(): unknown }).get()
+    } catch {
+      return fallback
+    }
+  }
+  return guard(current) ? current : fallback
+}
+
+/** Resolve the full policy from a settings object. */
+export function resolvePolicy(config: GateConfig): GatePolicy {
+  return {
+    enabled: readSetting(config.enabled, false, (value): value is boolean => typeof value === 'boolean'),
+    tools: readSetting(config.tools, DEFAULT_TOOLS, (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
+    allowPaths: readSetting(config.allowPaths, [], (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
+    previewChars: readSetting(config.previewChars, DEFAULT_PREVIEW_CHARS, (value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 80),
+  }
+}
+
+/** Assert an object payload. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+  return value as Record<string, unknown>
+}
+
+/** Read a string field. */
+function field(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/**
+ * Convert a small glob (`**`, `*`, `?`) to an anchored RegExp.
+ * @param pattern - glob pattern.
+ */
+export function globToRegExp(pattern: string): RegExp {
+  let source = ''
+  for (let index = 0; index < pattern.length; index += 1) {
+    const char = pattern[index]
+    if (char === '*') {
+      if (pattern[index + 1] === '*') {
+        source += '.*'
+        index += 1
+        // `**/` should also match zero directories.
+        if (pattern[index + 1] === '/') index += 1
+      } else {
+        source += '[^/]*'
+      }
+      continue
+    }
+    if (char === '?') {
+      source += '[^/]'
+      continue
+    }
+    source += char.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+  }
+  return new RegExp(`^${source}$`, 'u')
+}
+
+/**
+ * Match a tool-supplied path against one allowlist pattern.
+ *
+ * Matching is suffix-friendly: `docs/**` matches `docs/a.md`, `./docs/a.md` and
+ * `/repo/docs/a.md`, because the model may pass either a relative or an absolute path.
+ * @param path - path from the tool input.
+ * @param pattern - allowlist glob.
+ */
+export function matchPath(path: string, pattern: string): boolean {
+  const normalized = path.replace(/\\/gu, '/').replace(/^\.\//u, '')
+  const segments = normalized.split('/')
+  const regex = globToRegExp(pattern)
+  for (let index = 0; index < segments.length; index += 1) {
+    if (regex.test(segments.slice(index).join('/'))) return true
+  }
+  return false
+}
+
+/** Line count the way `wc -l` reports it: a trailing newline does not add a line. */
+function lineCount(text: string): number {
+  if (text === '') return 0
+  const parts = text.split('\n').length
+  return text.endsWith('\n') ? parts - 1 : parts
+}
+
+/** Bytes of a UTF-8 string. */
+function byteSize(text: string): number {
+  return Buffer.byteLength(text, 'utf8')
+}
+
+/** Cut text to the preview budget, marking the cut. */
+export function clip(text: string, budget: number): string {
+  if (text.length <= budget) return text
+  return `${text.slice(0, Math.max(0, budget - 1))}…`
+}
+
+/** First lines of `text`, prefixed, within the character budget. */
+function excerpt(text: string, prefix: string, budget: number): string {
+  const lines = text.split('\n')
+  const shown: string[] = []
+  let used = 0
+  for (const line of lines) {
+    const rendered = `${prefix}${line}`
+    if (used + rendered.length + 1 > budget) {
+      shown.push('…')
+      break
+    }
+    shown.push(rendered)
+    used += rendered.length + 1
+  }
+  return shown.join('\n')
+}
+
+/** Build the bounded preview for one tool call. */
+export function buildPreview(tool: string, args: Record<string, unknown>, budget: number): string {
+  if (tool === 'write') {
+    const content = typeof args.content === 'string' ? args.content : ''
+    const lines = lineCount(content)
+    return `+ content: ${String(lines)} lines, ${String(byteSize(content))} B\n${excerpt(content, '+ ', budget)}`
+  }
+  if (tool === 'edit') {
+    const oldText = typeof args.old_string === 'string' ? args.old_string : ''
+    const newText = typeof args.new_string === 'string' ? args.new_string : ''
+    return `- ${String(lineCount(oldText))} lines → + ${String(lineCount(newText))} lines\n${excerpt(oldText, '- ', budget / 2)}\n${excerpt(newText, '+ ', budget / 2)}`
+  }
+  const patch = typeof args.patch === 'string' ? args.patch : ''
+  if (patch !== '') return `patch: ${String(patch.split('\n').length)} lines\n${excerpt(patch, '', budget)}`
+  return clip(JSON.stringify(args), budget)
+}
+
+/**
+ * Decide whether this call needs the user's approval.
+ * @param input - tool, arguments, policy and whether asking is possible.
+ * @returns the plan to hand to the approval seam, or `null` to stand aside.
+ */
+export function planGate(input: PlanGateInput): GatePlan | null {
+  const { tool, args, policy, canAsk } = input
+  if (!policy.enabled || !canAsk) return null
+  if (!policy.tools.includes(tool)) return null
+
+  const record = asRecord(args) ?? {}
+  const path = field(record, 'file_path')
+  if (path !== undefined && policy.allowPaths.some((pattern) => matchPath(path, pattern))) return null
+
+  const budget = Math.max(80, Math.floor(policy.previewChars))
+  const preview = buildPreview(tool, record, budget)
+  const target = path === undefined ? '' : ` ${path}`
+  const reason = `write-gate: ${tool}${target}`
+  return {
+    tool,
+    ...(path === undefined ? {} : { path }),
+    reason,
+    displayReason: `${reason}\n\n${preview}`,
+  }
+}

@@ -1,0 +1,8 @@
+# Composition patch: inserts this plugin's Host row into the active profile.
+#
+# The scoped package name MUST be quoted: `@` cannot start a YAML bare scalar, and an
+# unquoted name makes `dsh web` fail while parsing the patch. Comments are `#`, never
+# `/* */` (that is not YAML).
+- insert:
+    - id: write-gate
+      name: '@jiyr0119/dsh-write-gate'
