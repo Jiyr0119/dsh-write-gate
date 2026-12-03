@@ -64,7 +64,16 @@ Both surfaces are rendered from the real components with deterministic fixtures 
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
-Then enable it in DSH settings → Plugins → Write Gate (`enabled`), because it starts disabled on purpose.
+Then turn the `write-gate` row on in **Plugins** (that only mounts it) and set `enabled: true` in that
+row's config in your profile's `cordis.patch.yml` — it starts disabled on purpose, and the plugin does
+not ship a settings form yet (tracked in [ROADMAP](ROADMAP.md) 0.6.2):
+
+```yaml
+- id: write-gate
+  name: '@jiyr0119/dsh-write-gate'
+  config:
+    enabled: true
+```
 
 > The gate only prompts under an **interactive approval policy**. The Permissions preset `danger-full-access`
 > sets `approval: never`, which rejects every request without showing a dialog — the gate stands aside instead

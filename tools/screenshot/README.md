@@ -45,14 +45,15 @@ Each file is written twice: `assets/screenshots/en/` and `assets/screenshots/zh/
 ## What is real and what is not
 
 - **Real:** both plugin surfaces, their inline styles, the plugin's locale dictionaries,
-  and the text of the approval (`write-gate: edit src/lib/auth.ts` plus the preview) —
-  that text is the verbatim output of `host/enrich.ts` for the fixture call, not a
-  retyped diff.
-- **Mock:** the window around them. The card's own headline/preview block is chrome: the
-  platform renders `displayReason` there, which is why the shot shows the plain text
-  above the structured detail the plugin adds.
-- The fixtures use `previewChars: 900` so a whole hunk fits in one frame. With the shipped
-  default (400) the same diff is cut after six lines and the detail box ends in `…`.
+  and the diff itself — the hunks are the verbatim output of `host/enrich.ts` for the
+  fixture calls, not a retyped diff.
+- **Mock:** the window around them, and the card chrome (strip, headline, Reject /
+  Allow once). The headline is the one-line summary `src/index.ts` sends as
+  `displayReason` (built by `summaryFor()` in `fixtures.js` from the same hunks); the
+  platform renders that string in its own 15px headline.
+- The fixtures use `detailChars: 900` so a whole hunk fits in one frame. Shipped defaults
+  are `previewChars: 400` (plain-text fallback only) and `detailChars: 4000` (the detail
+  slot), so the same diff renders in full under defaults.
 
 ## Why no browser download
 

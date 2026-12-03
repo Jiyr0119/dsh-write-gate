@@ -59,7 +59,15 @@
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
-然后在 DSH 设置 → 插件 → Write Gate 里把 `enabled` 打开(默认关闭是刻意的)。
+然后在**插件**页启用 `write-gate` 这一行(这只会把它挂载起来),再到 profile 的 `cordis.patch.yml` 里把该行
+配置的 `enabled` 打开 —— 它默认是关的,而且插件目前还没有自带设置页(见 [ROADMAP](ROADMAP.md) 0.6.2):
+
+```yaml
+- id: write-gate
+  name: '@jiyr0119/dsh-write-gate'
+  config:
+    enabled: true
+```
 
 > 闸门只在**交互式审批策略**下才会有弹窗。权限预设 `danger-full-access` 对应 `approval: never`,它会在不
 > 弹窗的情况下直接拒绝每个请求 —— 本插件此时让行,而不是让你的写入变成莫名其妙的 `APPROVAL_REJECTED`。

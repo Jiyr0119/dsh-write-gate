@@ -58,43 +58,89 @@
 - 客户端详情按 hunk 折叠、双栏行号、可滚动;结构缺失时退回纯文本;
 - 验收已覆盖:diff/patch 的行号与 hunk 形状、codec 对结构化载荷的校验、bundle 冒烟。
 
-## 2. 下一步 / Next
+## 2. 路线图 / Roadmap
 
-### 0.6.1 — 审阅面与审计可信度 · 规模 S–M · ✅ v0.6.1
+> 依据:2026-12-03 的发布后评审(产品 / UX / 架构三方,缺陷均有代码或平台源码证据)。
+> 平台约束一律以 DSH **0.2.2-rc.5** 为准。
 
-> 决议:先兑现 0.6 已承诺的价值,不新增"更细粒度控制"类功能。依据:0.7 的技术前提不成立(见 §2.1);
-> 且发布不足一天,GitHub 0 star / 0 issue、npm 下载数据未生成,没有任何用户证据支撑新功能立项。
+### 2.1 0.6.2 — 发布后止血 · 规模 S–M
 
-- **标题/详情分离**:`displayReason` 收敛为一行摘要;整段 diff 只进 `conversation.approval.detail`;
-- **`detailChars`**(默认 4000)与 `previewChars` 解耦:默认配置下结构化 hunk 不再在第 6 行被截断;
-- **逐 hunk 文件归因**:`DiffHunk.path`,多文件补丁在详情里按文件分组;
-- **审计可信化**:`AuditEntry.callId` / `files`、点条目下钻 diff、2 s 轮询刷新、200 条上限提示;
-- **合成策略补齐**:下游已 ask 时也捕获详情/审计/授权,并把叠加文案写进下游的每个 locale;
-- 待办(本版不含):真机走查、首次使用「为什么没弹窗」引导(README 已有三步排查)、会话授权可见/撤销、auto-review 真组合验证。
+0.6.1 把 diff 从标题搬进详情槽位,但评审确认有 9 处"已发布却没兑现"的问题。0.6.2 只修不新增。
 
-### 2.1 已判定不做:0.7「hunk 级裁剪后执行」
+| # | 问题 | 证据 | 验收 |
+|---|---|---|---|
+| F1 | 新建文件 / 无 `ctx.fs` / >96 KiB / `edit` 锚点不唯一时,标题回退成**多行纯文本**;平台标题 15px 且不保留换行 | `src/index.ts`(`hasHunks ? summary : detail.text`)、`src/host/enrich.ts`(读不到即 `null`) | 所有 ask 路径的 `displayReason` 不含 `\n`;新建文件按 `before = ''` 出全 `+` hunk |
+| F2 | `apply_patch` 首个 update **不带 `@@`**、`*** Add File` / `*** Delete File` 解析不出 hunk(平台格式明确允许) | `src/host/patch.ts` 只在 `@@` 处开 hunk;平台 `dsh-fs-patch` README「First update without `@@`」 | 三类补丁都产出 hunk,单测覆盖 |
+| F3 | 中文界面标题是英文:`displayReason` 只给 `en` | `src/index.ts`(summary/merge)、`assets/screenshots/zh/approval.png` | 同时给 `{en, zh}`;`+0 -0` 之类零值省略 |
+| F4 | 标题计数取自**截断后**的 hunk,大改动少报且不提示 | `src/index.ts` `tally(detail.hunks)` | 截断时带 `≥`/`…`,或按完整 diff 计数 |
+| F5 | 单文件 `apply_patch` 标题没有文件名(`files.length > 1` 才加) | `src/index.ts` | 单文件也显示路径 |
+| F6 | 主题 token 名在平台**不存在**(`--dsw-alias-diff-*` / `text-link` / `bg-secondary`),颜色永远走 hex;浅色主题 12px 正文对比度不足 | app.asar 全量扫描 0 命中;真实 token 为 `--dsw-alias-file-diff-added/deleted-marker/-gutter/-bg` | 换真实 token;正文用 `label-primary/secondary`,marker 只给符号与行号 |
+| F7 | 审计保 200 条、详情只留 40 条:第 41 条起点击**静默无反应**;无展开指示;`tab.noDetail` 定义了却没用 | `src/host/ledger.ts` `MAX_ENTRIES`/`MAX_DETAILS`、`src/client/approval-detail.tsx`(空文本 `return null`) | 明确空态 + chevron + `aria-controls`;或让两个窗口对齐 |
+| F8 | 长行 `break-all` 任意断词、详情与卡片双层滚动;`<pre>` 里套 `<div>`;折叠按钮 title 硬编码英文 | `src/client/approval-detail.tsx` | `white-space:pre` + 横向滚动(或 `overflow-wrap:anywhere`);合法 DOM;文案本地化 |
+| F9 | 文档/截图与实现不一致(截图 README 仍写 0.6.0 行为) | `tools/screenshot/README.md`、`README.md` 已知限制 | 文档描述与代码一致 |
 
-原计划(用户在卡片里勾选 hunk,Host 裁剪补丁后再执行)**不可实现**,不是工作量问题,是平台契约问题:
+另有两项**发布门**验证(需要真机,当前未做):
 
-- `tools/pre-execute` 是判决 waterfall,不是入参改写点:`pipeline.ts` 在创建执行对象时
-  `snapshotJsonValue(exec.arguments)` + `deepFreeze`,派发时 `tool.execute(exec.arguments, exec)`;
+- **U1 首次使用入口**:插件没有注册 `plugins.row.config`,而平台文档说明行配置页只能由插件自己注册。
+  因此 README 里"设置 → 插件 → Write Gate 打开 `enabled`"很可能没有对应控件。README 已改为可执行步骤
+  (插件页开关只负责挂载;`enabled` 写在 profile 的 `cordis.patch.yml`)。0.6.2 需真机确认后三选一:
+  **注册配置页(M)** / 维持文档方案(S) / 默认 `enabled: true`(S,但改变"装完不拦截"的取舍)。
+- **U2 真机矩阵**:3 预设(ask / workspace-write / danger-full-access)× 6 场景(新建文件、edit、
+  带 `@@` 与不带 `@@` 的 patch、拒绝、记忆、详情与审计下钻、与 auto-review 叠加)。
+
+退出标准:用例 ≥112;typecheck / build / smoke 绿;真机矩阵写进 `docs/design.md §7`;截图按默认设置重拍;
+不改变任何判决语义。
+
+### 2.2 0.7.0 — 信任与控制 · 规模 M
+
+目标:第一次使用就能成功,并且用户管得住已经给出的授权。全部是只读或内存态能力,不写工作区文件。
+
+- **`status()` 诊断 + 三态空态**(未启用 / 策略 `never` / 无会话 / 无 Remote):回答"为什么没弹窗";
+- **会话授权可见 / 撤销**:`SessionLedger` 的授权目前是 `WeakMap<session,…>`,要按 sessionId 索引并监听
+  `session/disposed` 清理,再暴露一个内存态 Remote mutation;关闭 `rememberApprovals` 时清空而不是"忽略";
+- **审计导出 / 复制**(JSON):内存态是刻意的取舍,导出是唯一可留存的证据;
+- **逐文件摘要 / 折叠 / hunk 编号**:`DiffHunk.path` 与 `byFile` 已就位,随 F2 一起才有意义;
+- **auto-review 组合真机验证**:两插件都 `prepend`,`next()` 先行,顺序未在真机确认。
+
+退出标准:新 Remote 方法都有 strict codec + client smoke;撤销立即生效;导出可回读;真机矩阵覆盖
+启用路径 / 诊断 / 撤销 / 导出;用例 ≥130。
+
+### 2.3 1.0.0 — 证据门 · 规模 M
+
+不靠功能数量,靠证据:3 预设真机矩阵全绿;≥5 名外部用户连续使用 ≥2 周;≥1 个外部 issue 闭环;
+中英文档与截图和实现一致;DSH 0.3 兼容(engines 现为 `>=0.2.2-rc.5 <0.3.0-0`)。
+
+### 2.4 已判定不做:hunk 级裁剪执行(原 0.7)
+
+原计划(用户在卡片里勾选 hunk,Host 裁剪补丁后再执行)**不可实现**,是平台契约问题:
+
+- `tools/pre-execute` 是判决 waterfall,不是入参改写点:创建执行对象时 `snapshotJsonValue(exec.arguments)`
+  + `deepFreeze`,派发时 `tool.execute(exec.arguments, exec)`;
 - `PreToolDecision` 只有 `allow | deny | cancel | ask`,注释原文 *Input rewriting is excluded because
   arguments are already logged and presented*(`dsh-tools/src/contracts.ts:366-379`);
-- 审批结果闭集 `allowed-once / rejected / cancelled / unavailable`,卡片能力是 `onAllow / onReject`,
-  没有承载「用户的部分选择」的字段;`conversation.approval.detail` 只是只读子槽位;
-- `apply_patch` 在 base 组合里默认关闭(`applyPatch: false`),`write`(全量 content)与 `edit`(单次
-  old→new)的入参里没有可裁剪的补丁。
+- 审批结果闭集 `allowed-once / rejected / cancelled / unavailable`,卡片能力是 `onAllow / onReject`;
+- `apply_patch` 在 base 组合里默认关闭,`write`(全量 content)与 `edit`(单次 old→new)没有可裁剪的补丁。
 
-唯一可能的形态是「部分审批 → 插件 deny 并让模型只重发选中 hunk」,代价是打破「插件从不 deny」的身份、
-平台审计对语义矛盾、并需要保真补丁解析;需 spike 与产品签字,暂不承诺。
+唯一可能的形态是「部分审批 → 插件 deny 并让模型只重发选中 hunk」,代价是打破「插件从不 deny」、
+审计对语义矛盾、并需要保真补丁解析;需 spike 与产品签字,暂不承诺。
 
-### 2.2 下一步候选(按证据排序)
+### 2.5 什么证据会改变排序
 
-1. **真机走查**(3 预设 × 弹窗/拒绝/记忆/详情/审计/与 auto-review 叠加)——`docs/design.md §7` 自认未做;
-2. **首次使用可见性**:`danger-full-access`(approval `never`)下启用后完全静默,需在 README/设置页
-   说明前置条件,或提供产品内诊断;
-3. **会话授权可见/撤销**:`rememberApprovals` 已授予的 `(tool, path)` 目前无法查看或撤销;
-4. **auto-review 组合验证**:两个插件都 `prepend`,真实顺序未在真机确认。
+1. 出现 ≥2 条独立"装了没反应/没有弹窗"→ U1 与诊断立刻前置;
+2. 真机确认 `conversation.approval.detail` 未组合 → 结构化详情全量不可见,优先级转向纯文本可读性;
+3. 浅色主题对比度实测失败 → F6 升为 hotfix;
+4. 狗粮显示多文件 `apply_patch` 占比高 → 逐文件折叠/编号提前;
+5. 出现 ≥2 次"能不能只应用部分 hunk"的自发诉求 → 启动「引导重发」spike(仍需平台路线);
+6. 7 天内没有任何外部反馈 → 冻结新功能,只做维护与 0.6.2。
+
+### 2.6 发布后 72 小时观察(本地可见信号,不依赖遥测)
+
+- 干净 profile 安装 0.6.1:能否找到"把它打开"的路径,3 预设下是否弹窗;
+- 真机矩阵与截图对比(默认 `previewChars: 400` / `detailChars: 4000`);
+- 客户端 console 不应出现 `[dsh-write-gate] … failed` / `remote mount failed`;
+- 审计展开空白 = 详情缓存淘汰或 Remote 失败;
+- npm 下载与 GitHub issue 趋势(发布日峰值不能当采用证据;仓库当前 0 star / 0 issue);
+- 下次 main push 的 CI:playwright 作为 devDependency 是否带来安装告警。
 
 ## 3. 明确不做 / Non-goals
 
