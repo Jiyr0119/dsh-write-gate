@@ -24,6 +24,28 @@ describe('grantKey', () => {
   })
 })
 
+describe('SessionLedger / audit fields', () => {
+  it('records the call id and every touched file on the audit entry', () => {
+    const ledger = new SessionLedger()
+    ledger.noteAsk('c9', session, { tool: 'apply_patch', files: ['a.ts', 'b.ts'], key: null })
+    const [entry] = ledger.entries('s1')
+    expect(entry?.callId).toBe('c9')
+    expect(entry?.files).toEqual(['a.ts', 'b.ts'])
+    expect(entry?.path).toBeUndefined()
+  })
+
+  it('settles the entry carrying its call id', () => {
+    const ledger = new SessionLedger()
+    ledger.noteAsk('c1', session, { ...meta, files: ['a.ts'] })
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r1', callId: 'c1' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r1', outcome: 'allowed-once' } })
+    const [entry] = ledger.entries('s1')
+    expect(entry?.outcome).toBe('allowed-once')
+    expect(entry?.callId).toBe('c1')
+    expect(entry?.files).toEqual(['a.ts'])
+  })
+})
+
 describe('SessionLedger / grants', () => {
   it('remembers an allowed-once grant', () => {
     const ledger = new SessionLedger()

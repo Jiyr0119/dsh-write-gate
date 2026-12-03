@@ -12,6 +12,12 @@ export const DEFAULT_TOOLS: readonly string[] = ['write', 'edit', 'apply_patch']
 /** Default preview budget inside the approval reason. */
 export const DEFAULT_PREVIEW_CHARS = 400
 
+/**
+ * Default budget for the structured detail slot. Decoupled from the title budget: the card
+ * title is one line, and the detail slot is where the diff is actually read.
+ */
+export const DEFAULT_DETAIL_CHARS = 4000
+
 /** Remote namespace the audit surface is mounted under. */
 export const GATE_NAMESPACE = 'writeGate'
 
@@ -28,6 +34,10 @@ export interface AuditEntry {
   path?: string
   /** Latest known outcome; `asked` while the user still has to decide. */
   outcome: AuditOutcome
+  /** Tool call id, so the entry can be joined with its captured preview. */
+  callId?: string
+  /** Files the call touches when the tool names several (`apply_patch`). */
+  files?: readonly string[]
 }
 
 /** Request of the `writeGate.audit` Remote method. */
@@ -61,6 +71,8 @@ export interface DiffLine {
 export interface DiffHunk {
   /** Rendered header, for example `@@ -12,7 +12,9 @@`. */
   header: string
+  /** File this hunk belongs to; present per-hunk for `apply_patch`, absent on old Hosts. */
+  path?: string
   /** First old-side line covered, 0 for a pure insertion. */
   oldStart: number
   /** Old-side line count. */
@@ -75,8 +87,10 @@ export interface DiffHunk {
 
 /** Structured preview captured for one tool call. */
 export interface PreviewDetail {
-  /** Plain-text preview, exactly what the approval card title shows. */
+  /** Plain-text preview; the flat fallback, no longer the approval card title. */
   text: string
+  /** One-line summary the approval card title shows when structured hunks exist. */
+  summary?: string
   /** Structured hunks when the preview could be expressed as a diff. */
   hunks?: readonly DiffHunk[]
   /** Files the call touches, when the tool names them. */
@@ -102,8 +116,10 @@ export interface GatePolicy {
   readonly tools: readonly string[]
   /** Path globs that are allowed without asking. */
   readonly allowPaths: readonly string[]
-  /** Character budget for the preview embedded in the approval reason. */
+  /** Character budget for the plain-text preview embedded in the approval reason. */
   readonly previewChars: number
+  /** Character budget for the structured detail slot (hunks). */
+  readonly detailChars: number
   /** Remember a granted call for the rest of its session (the platform grants one-shot only). */
   readonly rememberApprovals: boolean
 }
@@ -114,6 +130,8 @@ export interface GatePlan {
   readonly tool: string
   /** Target path when the tool input carries `file_path`. */
   readonly path?: string
+  /** Files this call touches: the target path, or every path an `apply_patch` names. */
+  readonly files?: readonly string[]
   /** Short machine-readable reason (also logged and shown in the approval strip). */
   readonly reason: string
   /**

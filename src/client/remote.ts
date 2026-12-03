@@ -91,6 +91,8 @@ function parseEntry(value: unknown): AuditEntry {
     tool: asString(raw.tool, 'audit.entry.tool'),
     ...(raw.path === undefined ? {} : { path: asString(raw.path, 'audit.entry.path') }),
     outcome: OUTCOMES.has(outcome) ? (outcome as AuditEntry['outcome']) : 'asked',
+    ...(raw.callId === undefined ? {} : { callId: asString(raw.callId, 'audit.entry.callId') }),
+    ...(Array.isArray(raw.files) ? { files: raw.files.map((entry) => asString(entry, 'audit.entry.files[]')) } : {}),
   }
 }
 
@@ -139,6 +141,7 @@ function parseHunk(value: unknown): DiffHunk {
   const raw = asRecord(value, 'detail.hunk')
   return {
     header: asString(raw.header, 'detail.hunk.header'),
+    ...(raw.path === undefined ? {} : { path: asString(raw.path, 'detail.hunk.path') }),
     oldStart: asNumber(raw.oldStart, 'detail.hunk.oldStart'),
     oldCount: asNumber(raw.oldCount, 'detail.hunk.oldCount'),
     newStart: asNumber(raw.newStart, 'detail.hunk.newStart'),
@@ -151,6 +154,7 @@ const DETAIL_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/detail:result`, (
   const raw = asRecord(value, 'detail.result')
   return {
     text: asString(raw.text, 'detail.result.text'),
+    ...(raw.summary === undefined ? {} : { summary: asString(raw.summary, 'detail.result.summary') }),
     ...(Array.isArray(raw.hunks) ? { hunks: raw.hunks.map(parseHunk) } : {}),
     ...(Array.isArray(raw.files) ? { files: raw.files.map((entry) => asString(entry, 'detail.files[]')) } : {}),
     ...(raw.truncated === true ? { truncated: true } : {}),

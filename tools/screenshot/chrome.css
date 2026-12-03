@@ -1,0 +1,513 @@
+/**
+ * Mock DSH chrome for the screenshot harness (dev-only, never shipped).
+ *
+ * Only the *surroundings* are recreated here — session header, chat column, the
+ * composer-takeover approval card, the right-sidebar tab strip. The two surfaces that
+ * belong to this plugin are mounted from the real bundle (`lib/client.js`) and styled
+ * by their own inline styles; nothing about the audit tab or the diff detail is
+ * reproduced in this file.
+ *
+ * Card metrics follow DSH's own approval panel (amber strip, headline, scroll region,
+ * right-aligned action row) and the sidebar follows the right-pane tab strip, so the
+ * shots read as "the plugin inside DSH" rather than "a plugin-specific page".
+ * Token names are the platform's dark aliases the plugin reads through
+ * `var(--dsw-alias-*)`.
+ */
+:root {
+  color-scheme: dark;
+
+  --dsw-alias-bg-base: #15171a;
+  --dsw-alias-bg-layer-1: #1c1f23;
+  --dsw-alias-bg-layer-2: #212429;
+  --dsw-alias-bg-layer-3: #303338;
+  --dsw-specific-input-major: #17191d;
+
+  --dsw-alias-label-primary: #e9eaec;
+  --dsw-alias-label-secondary: #a3a7ad;
+  --dsw-alias-label-tertiary: #8f949b;
+  --dsw-alias-label-caption: #8a8f96;
+  --dsw-alias-label-dimmed: #6f7379;
+
+  --dsw-alias-border-l2: rgba(255, 255, 255, 0.14);
+  --dsw-alias-border-l3: rgba(255, 255, 255, 0.08);
+  --dsw-alias-border-inverted: rgba(255, 255, 255, 0.18);
+  --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.07);
+
+  --dsw-alias-state-business-primary: #4176e6;
+  --dsw-alias-state-success-primary: #3fb950;
+  --dsw-alias-state-error-primary: #e5484d;
+  --dsw-alias-state-warn-primary: #e0a33c;
+  --dsw-alias-state-warn-secondary: rgba(224, 163, 60, 0.55);
+  --dsw-alias-state-warn-tertiary: rgba(224, 163, 60, 0.12);
+
+  --dsw-alias-scrollbar-bg-l2: rgba(255, 255, 255, 0.18);
+  --dsw-alias-scrollbar-hover-l2: rgba(255, 255, 255, 0.3);
+  --dsw-shadow-lv2: 0 10px 26px rgba(0, 0, 0, 0.34);
+
+  --ds-font-family-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --dsh-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --dsh-chat-content-width: 720px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: 13px/1.45 var(--dsh-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* ---------------- session header ---------------- */
+.topbar {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 0 18px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.tb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-success-primary);
+  box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.14);
+}
+
+.tb-crumb-sep {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.tb-crumb {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ghost {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ghost svg {
+  color: var(--dsw-alias-label-caption);
+}
+
+/* ---------------- chat column ---------------- */
+.shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.chat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 28px;
+}
+
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 22px 4px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.msg {
+  max-width: 640px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.msg p {
+  margin: 0 0 6px;
+}
+
+.msg-user {
+  align-self: flex-end;
+  background: #2b2e33;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 14px 14px 4px 14px;
+  padding: 10px 14px;
+}
+
+.msg-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.msg-who .badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #4176e6, #7b5cf0);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.msg code {
+  font: 12px/1.5 var(--ds-font-family-code);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: #d7d9dd;
+}
+
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+}
+
+.tool-chip svg {
+  color: #4f8ac9;
+}
+
+.tool-chip .ok {
+  color: var(--dsw-alias-state-success-primary);
+  font-size: 11px;
+}
+
+/* ---------------- composer / approval takeover ---------------- */
+.composer {
+  flex: none;
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 8px 4px 16px;
+}
+
+/* The approval card replaces the input card in place: same column, same footprint. */
+.approval-card {
+  width: 100%;
+  max-width: var(--dsh-chat-content-width);
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-state-warn-secondary);
+  border-radius: 20px;
+  background: var(--dsw-specific-input-major);
+  box-shadow: var(--dsw-shadow-lv2);
+}
+
+.approval-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.approval-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-warn-primary);
+}
+
+.approval-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 0;
+}
+
+.approval-headline {
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+/* The platform renders `displayReason` as plain text; the diff inside it gets code type.
+   It is a scroll region in the real card (the composer height caps it); the shot shows
+   its first four lines — an exact line multiple, so nothing is cut mid-glyph. */
+.approval-preview {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 72px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.08);
+  color: var(--dsw-alias-label-tertiary);
+  font: 11px/1.45 var(--ds-font-family-code);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+.btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 18px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.btn-outline {
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--dsw-alias-state-business-primary);
+  color: #fff;
+}
+
+.composer-card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: #0f1215;
+  padding: 12px 14px 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.composer-card textarea {
+  display: block;
+  width: 100%;
+  height: 44px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.composer-card textarea::placeholder {
+  color: var(--dsw-alias-label-dimmed);
+}
+
+.composer-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.composer-foot .spacer {
+  flex: 1;
+}
+
+.send {
+  height: 30px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: #2f6fed;
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.composer-hint {
+  padding: 7px 4px 0;
+  color: var(--dsw-alias-label-dimmed);
+  font-size: 11px;
+  text-align: center;
+}
+
+/* ---------------- right sidebar (hosts the real audit tab) ---------------- */
+.rightbar {
+  flex: none;
+  width: 372px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--dsw-alias-bg-layer-2);
+  border-left: 1px solid var(--dsw-alias-border-inverted);
+}
+
+.rb-head {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+}
+
+.rb-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
+}
+
+.rb-tab-on {
+  color: var(--dsw-alias-label-primary);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.rb-tab svg {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.rb-tab-close {
+  margin-left: 2px;
+  color: var(--dsw-alias-label-caption);
+  font-size: 13px;
+}
+
+.rb-add {
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-caption);
+  font: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rb-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.rb-body > * {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* DSH paints thin scrollbars on panel surfaces; make them deterministic here. */
+#panel-host ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+#panel-host ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+}
+
+#panel-host ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* The plugin's own detail slot renders into this mount inside the card body. */
+#detail-host {
+  margin-top: 2px;
+}
+
+/* Cropping the mock window to its content keeps each shot free of dead space. */
+body[data-scene='audit'] #app {
+  height: 360px;
+}
+
+/* The pending call the model is blocked on, shown while the card asks. */
+.tool-chip.pending {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.tool-chip.pending svg {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.tool-chip.pending .warn {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.tool-chip.pending .waiting {
+  color: var(--dsw-alias-label-tertiary);
+}

@@ -11,8 +11,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from './shared'
-import { planGate, previewBudget, resolvePolicy } from './host/gate'
+import { DEFAULT_DETAIL_CHARS, DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from './shared'
+import { detailBudget, planGate, previewBudget, resolvePolicy } from './host/gate'
 import type { GateConfig } from './host/gate'
 import { enrichPreview } from './host/enrich'
 import type { PreviewReader } from './host/enrich'
@@ -27,6 +27,7 @@ export const Config = z.object({
   tools: z.array(z.string()).default([...DEFAULT_TOOLS]).volatile(),
   allowPaths: z.array(z.string()).default([]).volatile(),
   previewChars: z.number().min(80).max(4000).default(DEFAULT_PREVIEW_CHARS).volatile(),
+  detailChars: z.number().min(400).max(20000).default(DEFAULT_DETAIL_CHARS).volatile(),
   rememberApprovals: z.boolean().default(false).volatile(),
 })
 
@@ -137,8 +138,15 @@ function mergeAsk(downstream: GateDecision, preview: string): GateDecision {
     typeof downstream.displayReason === 'string'
       ? { en: downstream.displayReason }
       : { ...(downstream.displayReason ?? { en: '' }) }
-  const en = [current.en ?? '', preview].filter((part) => part !== '').join('\n\n')
-  return { ...downstream, displayReason: { ...current, en } }
+  // Append to every locale the downstream listener supplied: a zh-only card must not lose
+  // this gate's text just because the merge only knew about `en`.
+  const merged: Record<string, string> = {}
+  for (const key of Object.keys(current)) {
+    merged[key] = [current[key] ?? '', preview].filter((part) => part !== '').join('\n\n')
+  }
+  if (Object.keys(merged).length === 0) merged.en = preview
+  // Every key came from the downstream payload, which the seam already localized.
+  return { ...downstream, displayReason: merged as unknown as LocalizedText }
 }
 
 /** The session object an agent is bound to, when the call is routed through one. */
@@ -189,21 +197,62 @@ function readerFor(ctx: Context, agent: unknown): PreviewReader | undefined {
   }
 }
 
+/** Tally additions, removals and hunks across one preview. */
+function tally(hunks: PreviewDetail['hunks']): { hunks: number; add: number; del: number } {
+  let add = 0
+  let del = 0
+  for (const hunk of hunks ?? []) {
+    for (const line of hunk.lines) {
+      if (line.kind === 'add') add += 1
+      else if (line.kind === 'del') del += 1
+    }
+  }
+  return { hunks: hunks?.length ?? 0, add, del }
+}
+
 /**
- * Build the approval text: the diff-enriched preview when the target is readable, otherwise
- * the cheap preview from `planGate`. Never throws — a preview is not worth failing a call.
+ * One-line card title: what is about to happen and how big it is. The diff itself belongs
+ * to the detail slot — the platform renders the title at 15px without preserving newlines,
+ * so a multi-line preview there is unreadable and shows the same diff twice.
+ * @param plan - the policy decision for this call.
+ * @param detail - enriched preview, when it produced hunks.
+ */
+function summarize(plan: GatePlan, detail: PreviewDetail): string {
+  const target = plan.path === undefined ? '' : ` ${plan.path}`
+  const counts = tally(detail.hunks)
+  const parts = [`write-gate: ${plan.tool}${target}`]
+  if ((plan.files?.length ?? 0) > 1) parts.push(`${String(plan.files?.length)} files`)
+  if (counts.hunks > 0) {
+    parts.push(`${String(counts.hunks)} hunk${counts.hunks === 1 ? '' : 's'}`)
+    parts.push(`+${String(counts.add)} -${String(counts.del)}`)
+  }
+  return parts.join(' · ')
+}
+
+/**
+ * Build the approval detail: the diff-enriched preview when the target is readable,
+ * otherwise the cheap preview from `planGate`. Never throws — a preview is not worth
+ * failing a call.
  * @param ctx - plugin context.
  * @param exec - the tool execution being gated.
  * @param plan - the policy decision for this call.
- * @param budget - character budget for the preview body.
+ * @param textBudget - character budget for the plain-text preview.
+ * @param hunkBudget - character budget for the structured hunks.
  */
-async function describe(ctx: Context, exec: ToolExecution, plan: GatePlan, budget: number): Promise<PreviewDetail> {
+async function describe(
+  ctx: Context,
+  exec: ToolExecution,
+  plan: GatePlan,
+  textBudget: number,
+  hunkBudget: number,
+): Promise<PreviewDetail> {
   try {
     const detail = await enrichPreview(
-      { tool: exec.name, args: asArgs(exec.arguments), path: plan.path, budget, signal: exec.signal },
+      { tool: exec.name, args: asArgs(exec.arguments), path: plan.path, budget: textBudget, detailBudget: hunkBudget, signal: exec.signal },
       { reader: readerFor(ctx, exec.agent) },
     )
-    return detail ?? { text: plan.displayReason }
+    if (detail === null) return { text: plan.displayReason }
+    return { ...detail, summary: summarize(plan, detail) }
   } catch {
     return { text: plan.displayReason }
   }
@@ -237,14 +286,28 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     const downstream = await next()
     if (downstream.kind === 'ask') {
       const askSession = sessionOf(exec.agent)
-      if (askSession !== undefined) ledger.noteDetail(callIdOf(exec), { text: plan.displayReason })
-      return mergeAsk(downstream, plan.displayReason)
+      if (askSession === undefined) return mergeAsk(downstream, plan.displayReason)
+      // Another listener already raised the question; still capture the diff and the audit
+      // entry for it, otherwise the detail slot, the audit tab and `rememberApprovals` all
+      // go blind exactly in the composed case.
+      const meta: CallMeta = {
+        tool: exec.name,
+        ...(plan.path === undefined ? {} : { path: plan.path }),
+        ...(plan.files === undefined ? {} : { files: plan.files }),
+        key: policy.rememberApprovals ? grantKey(exec.name, plan.path) : null,
+      }
+      const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
+      ledger.noteAsk(callIdOf(exec), askSession, meta)
+      ledger.noteDetail(callIdOf(exec), detail)
+      const hasHunks = (detail.hunks?.length ?? 0) > 0
+      return mergeAsk(downstream, hasHunks ? (detail.summary ?? detail.text) : plan.displayReason)
     }
     if (downstream.kind !== 'allow') return downstream
     const session = sessionOf(exec.agent)
     const meta: CallMeta = {
       tool: exec.name,
       ...(plan.path === undefined ? {} : { path: plan.path }),
+      ...(plan.files === undefined ? {} : { files: plan.files }),
       key: policy.rememberApprovals ? grantKey(exec.name, plan.path) : null,
     }
     if (meta.key !== null && session !== undefined && ledger.allows(session, meta.key)) {
@@ -252,11 +315,14 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
       return downstream
     }
     // Only now spend an I/O round-trip: a denied call never reads the target file.
-    const detail = await describe(ctx, exec, plan, previewBudget(policy))
+    const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
     // Park the key before the platform appends the audit pair that will confirm or drop it.
     if (session !== undefined) ledger.noteAsk(callIdOf(exec), session, meta)
     ledger.noteDetail(callIdOf(exec), detail)
-    return { kind: 'ask', reason: plan.reason, displayReason: { en: detail.text } }
+    // Structured hunks mean the card body has the diff: keep the title to one line. Without
+    // hunks the title is the only surface left, so it keeps the plain-text preview.
+    const hasHunks = (detail.hunks?.length ?? 0) > 0
+    return { kind: 'ask', reason: plan.reason, displayReason: { en: hasHunks ? (detail.summary ?? detail.text) : detail.text } }
   }, { prepend: true })
   ctx.effect(() => dispose)
   return ledger
@@ -268,8 +334,9 @@ export default {
   /**
    * @param ctx - the plugin's Cordis context.
    * @param config - resolved settings.
+   * @returns the ledger the gate writes into (the loader ignores it; smoke checks read it).
    */
-  apply(ctx: Context, config: GateConfig): void {
+  apply(ctx: Context, config: GateConfig): SessionLedger {
     const ledger = installGate(ctx, config)
     // The audit surface is optional: a deployment without the Typert gateway keeps the gate.
     try {
@@ -277,5 +344,6 @@ export default {
     } catch {
       // No Remote surface; the gate itself is unaffected.
     }
+    return ledger
   },
 }

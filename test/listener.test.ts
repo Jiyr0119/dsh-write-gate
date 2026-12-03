@@ -13,7 +13,11 @@ type Listener = (
 ) => Promise<{ kind: string; reason?: string; displayReason?: { en: string; [locale: string]: string } }>
 
 /** A captured listener that can also replay observation events into the plugin. */
-type Emitter = Listener & { emit: (event: string, ...args: unknown[]) => void }
+type Emitter = Listener & {
+  emit: (event: string, ...args: unknown[]) => void
+  /** The ledger the gate writes into, for asserting captured details. */
+  ledger: import('../src/host/ledger').SessionLedger
+}
 
 /** Stub Cordis context that captures the registered `tools/pre-execute` listener. */
 function mount(
@@ -42,12 +46,13 @@ function mount(
       fn()
     },
   }
-  installGate(ctx as unknown as Context, options.config ?? { enabled: true })
+  const ledger = installGate(ctx as unknown as Context, options.config ?? { enabled: true })
   if (listener === undefined) throw new Error('installGate did not register a listener')
   const emitter = listener as Emitter
   emitter.emit = (event, ...args) => {
     for (const fn of handlers.get(event) ?? []) fn(...args)
   }
+  emitter.ledger = ledger
   return emitter
 }
 
@@ -108,7 +113,10 @@ describe('installGate / composition', () => {
     expect(decision.reason).toBe('auto review denied tool "write": too broad')
     expect(decision.displayReason?.en).toContain('Auto review denied.')
     expect(decision.displayReason?.en).toContain('+ hello')
-    expect(decision.displayReason?.zh).toBe('自动审查拒绝。')
+    // The preview is appended to every locale the downstream listener supplied; a zh card
+    // must not lose this gate's text just because the merge only knew about `en`.
+    expect(decision.displayReason?.zh).toContain('自动审查拒绝。')
+    expect(decision.displayReason?.zh).toContain('write-gate: write src/a.ts')
   })
 
   it('accepts a plain-string displayReason from downstream', async () => {
@@ -132,10 +140,16 @@ describe('installGate / composition', () => {
         readText: () => Promise.resolve('a\nb\n'),
       },
     }
-    const call = { name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session: { id: 's1' } } }
-    const decision = await mount({ approval: { overrideOf: () => 'ask' }, services })(call, allow)
-    expect(decision.displayReason?.en).toContain('~ a.ts: 2 → 2 lines')
-    expect(decision.displayReason?.en).toContain('+X')
+    const call = { callId: 'diff-1', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session: { id: 's1' } } }
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
+    const decision = await gate(call, allow)
+    // The card title stays one line; the diff moves to the detail slot, keyed by call id.
+    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · 1 hunk · +1 -1')
+    const detail = gate.ledger.detail('diff-1')
+    expect(detail?.text).toContain('~ a.ts: 2 → 2 lines')
+    expect(detail?.text).toContain('+X')
+    expect(detail?.hunks?.[0]?.path).toBe('a.ts')
+    expect(detail?.files).toEqual(['a.ts'])
   })
 
   it('falls back to the cheap preview when the read fails', async () => {
@@ -173,9 +187,45 @@ describe('installGate / composition', () => {
       arguments: { input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch' },
       agent: { session: { id: 's1' } },
     }
-    const decision = await mount({ approval: { overrideOf: () => 'ask' } })(patch, allow)
-    expect(decision.displayReason?.en).toContain('patch: 6 lines')
-    expect(decision.displayReason?.en).toContain('*** Update File: src/a.ts')
+    const withId = { ...patch, callId: 'patch-1' }
+    const gate = mount({ approval: { overrideOf: () => 'ask' } })
+    const decision = await gate(withId, allow)
+    expect(decision.displayReason?.en).toBe('write-gate: apply_patch · 1 hunk · +1 -1')
+    const detail = gate.ledger.detail('patch-1')
+    expect(detail?.text).toContain('patch: 6 lines')
+    expect(detail?.text).toContain('*** Update File: src/a.ts')
+    expect(detail?.hunks?.[0]?.path).toBe('src/a.ts')
+  })
+})
+
+describe('installGate / composition detail', () => {
+  it('captures the diff, the audit entry and the grant when downstream already asks', async () => {
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.resolve({ target: 'a.ts' }),
+        stat: () => Promise.resolve({ type: 'file', size: 4 }),
+        readText: () => Promise.resolve('a\nb\n'),
+      },
+    }
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true }, services })
+    const session = { id: 's-down' }
+    const gated = { callId: 'c-down', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session } }
+    const downstream = () => Promise.resolve({ kind: 'ask', reason: 'auto review: too broad', displayReason: { en: 'Auto review.' } })
+
+    const decision = await gate(gated, downstream)
+    expect(decision.reason).toBe('auto review: too broad')
+    expect(decision.displayReason?.en).toContain('Auto review.')
+    expect(decision.displayReason?.en).toContain('write-gate: write a.ts · 1 hunk · +1 -1')
+    expect(gate.ledger.detail('c-down')?.hunks).toHaveLength(1)
+    expect(gate.ledger.entries('s-down')[0]?.callId).toBe('c-down')
+    expect(gate.ledger.entries('s-down')[0]?.files).toEqual(['a.ts'])
+
+    // The platform still emits the audit pair for this call, so composition must not lose it.
+    gate.emit('session/event', session, { type: 'approval/asked', data: { id: 'r-down', callId: 'c-down' } })
+    gate.emit('session/event', session, { type: 'approval/decided', data: { id: 'r-down', outcome: 'allowed-once' } })
+    expect(gate.ledger.entries('s-down')[0]?.outcome).toBe('allowed-once')
+    expect((await gate({ ...gated, callId: 'c-down-2' }, allow)).kind).toBe('allow')
   })
 })
 

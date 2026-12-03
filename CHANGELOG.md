@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.6.1] - 2026-12-03
+
+### 新增 Added
+
+- **卡片标题与详情分离** — 审批标题不再携带整段 diff,收敛为一行「工具 + 目标 + hunk/行数」摘要;
+  diff 只走卡片的 `conversation.approval.detail` 槽位。平台按 15px 渲染标题且不保留换行,旧行为等于把
+  同一份 diff 显示两遍、且标题不可读。
+- **`detailChars` 设置(默认 4000,400–20000)** — 结构化 hunk 的字符预算与 `previewChars` 解耦。默认
+  400 的旧行为会在第 6 行左右截断 0.6 的结构化详情,让旗舰能力在默认配置下退化。
+- **逐 hunk 文件归因** — `DiffHunk` 新增 `path`;`apply_patch` 的多文件补丁在详情里按文件分组,
+  `write`/`edit` 的 hunk 也带目标路径。
+- **审计下钻** — `AuditEntry` 新增 `callId` / `files`;审计 tab 点条目即可展开当次 diff,
+  `apply_patch` 条目显示涉及的文件列表。
+- **审计自动刷新** — tab 每 2 秒重读一次(此前只在挂载与手动刷新时读取,侧栏 `keepMounted` 会让
+  「等待决定」的状态停住);达到 200 条上限时提示。
+
+### 变更 Changed
+
+- 下游已有 ask(与 `dsh-experimental-auto-review` 叠加)时,也捕获结构化详情与审计条目:此前只写
+  `{text}` 文案,导致卡片详情退化、审计缺行、`rememberApprovals` 学不到授权。
+- `mergeAsk` 现在把预览追加到下游提供的**每个** locale 键,不再只写 `en`(中文界面此前看不到叠加文案)。
+- `writeGate.detail` 载荷新增 `summary`;client codec 相应校验新字段。
+- 详情槽位字号 11→12px、配色改用主题变量并保留 hex 回退、折叠按钮补 `aria-expanded`、滚动区可聚焦、
+  截断时明确提示「只显示一部分」。
+
+### 测试 Tests
+
+- 106 个用例:新增详情/文案预算分离、逐 hunk 路径、审计 callId/files、下游 ask 捕获详情与授权 4 组;
+  smoke 覆盖「标题保持一行」与「详情带 path 的 diff」。
+
+### 决策 Decisions
+
+- **0.7「hunk 级裁剪后执行」不立项**:`tools/pre-execute` 只返回判决,入参在瀑布前已 `snapshotJsonValue`
+  并 `deepFreeze`,`PreToolDecision` 也没有承载替代入参的字段(官方注释:Input rewriting is excluded)。
+  平台不提供「部分允许」通道,审批结果闭集为 `allowed-once/rejected/cancelled/unavailable`。
+  详见 `ROADMAP.md`。
+
 ## [0.6.0] - 2026-12-01
 
 ### 新增 Added

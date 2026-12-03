@@ -7,6 +7,7 @@ const policy = (overrides: Partial<ReturnType<typeof resolvePolicy>> = {}) => ({
   tools: DEFAULT_TOOLS,
   allowPaths: [] as string[],
   previewChars: 400,
+  detailChars: 4000,
   rememberApprovals: false,
   ...overrides,
 })
@@ -20,6 +21,7 @@ describe('resolvePolicy', () => {
     expect(resolved.tools).toEqual(['write', 'edit', 'apply_patch'])
     expect(resolved.allowPaths).toEqual([])
     expect(resolved.previewChars).toBe(400)
+    expect(resolved.detailChars).toBe(4000)
     expect(resolved.rememberApprovals).toBe(false)
   })
 
@@ -35,6 +37,7 @@ describe('resolvePolicy', () => {
     const resolved = resolvePolicy({ enabled: 'yes' as unknown as boolean, previewChars: 1 })
     expect(resolved.enabled).toBe(false)
     expect(resolved.previewChars).toBe(400)
+    expect(resolved.detailChars).toBe(4000)
     expect(resolved.rememberApprovals).toBe(false)
   })
 })
@@ -168,6 +171,15 @@ describe('planGate', () => {
     const plan = planGate({ tool: 'apply_patch', args: { input: '*** Begin Patch' }, policy: policy(), canAsk: true })
     expect(plan?.reason).toBe('write-gate: apply_patch')
     expect(plan?.path).toBeUndefined()
+  })
+
+  it('lists every patch path so the audit entry can name them', () => {
+    const patch = ['*** Update File: src/a.ts', '@@', '-a', '+b', '*** Update File: src/b.ts', '@@', '-c', '+d'].join('\n')
+    const plan = planGate({ tool: 'apply_patch', args: { input: patch }, policy: policy(), canAsk: true })
+    expect(plan?.files).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(plan?.path).toBeUndefined()
+    const single = planGate({ tool: 'write', args: write('src/a.ts'), policy: policy(), canAsk: true })
+    expect(single?.files).toEqual(['src/a.ts'])
   })
 
   it('truncates the preview at previewChars', () => {

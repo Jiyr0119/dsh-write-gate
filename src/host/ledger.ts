@@ -40,6 +40,8 @@ export interface CallMeta {
   readonly tool: string
   /** Target path, when the tool has exactly one. */
   readonly path?: string
+  /** Files the call touches when it names several (`apply_patch`). */
+  readonly files?: readonly string[]
   /** Grant key, or `null` when this call can never be remembered. */
   readonly key: string | null
 }
@@ -87,7 +89,7 @@ export class SessionLedger {
    */
   noteAsk(callId: string | undefined, session: object, meta: CallMeta): void {
     if (callId === undefined) return
-    const entry = this.append(session, meta.tool, meta.path)
+    const entry = this.append(session, meta.tool, meta.path, 'asked', callId, meta.files)
     if (this.byCall.size >= MAX_PENDING) this.byCall.delete(this.byCall.keys().next().value as string)
     this.byCall.set(callId, { session, sessionId: idOf(session), key: meta.key ?? '', entry })
   }
@@ -98,7 +100,7 @@ export class SessionLedger {
    * @param meta - tool and path.
    */
   noteRemembered(session: object, meta: CallMeta): void {
-    this.append(session, meta.tool, meta.path, 'remembered')
+    this.append(session, meta.tool, meta.path, 'remembered', undefined, meta.files)
   }
 
   /**
@@ -182,10 +184,24 @@ export class SessionLedger {
   }
 
   /** Append one entry to a session's trail. */
-  private append(session: object, tool: string, path: string | undefined, outcome: AuditOutcome = 'asked'): AuditEntry | undefined {
+  private append(
+    session: object,
+    tool: string,
+    path: string | undefined,
+    outcome: AuditOutcome = 'asked',
+    callId?: string,
+    files?: readonly string[],
+  ): AuditEntry | undefined {
     const sessionId = idOf(session)
     if (sessionId === undefined) return undefined
-    const entry: AuditEntry = { at: Date.now(), tool, ...(path === undefined ? {} : { path }), outcome }
+    const entry: AuditEntry = {
+      at: Date.now(),
+      tool,
+      ...(path === undefined ? {} : { path }),
+      outcome,
+      ...(callId === undefined ? {} : { callId }),
+      ...(files === undefined || files.length === 0 ? {} : { files: [...files] }),
+    }
     const trail = this.audit.get(sessionId) ?? []
     trail.push(entry)
     if (trail.length > MAX_ENTRIES) trail.splice(0, trail.length - MAX_ENTRIES)

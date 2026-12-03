@@ -5,8 +5,34 @@
 **DeepSeek Harness** 的写入前审批闸门。它挂在平台的 `tools/pre-execute` waterfall 上,在工具真正执行之前
 把 `write` / `edit` / `apply_patch` 变成一次审批询问。
 
-> 状态:**默认关闭、只有 Host 半区**。装上不会拦任何东西,要在设置里打开;它自己从不拒绝 —— 放行与否由
-> 平台的审批席位(你熟悉的 composer 接管界面)交给用户决定。
+> 状态:**默认关闭**。装上不会拦任何东西,要在设置里打开;它自己从不拒绝 —— 放行与否由平台的审批席位
+> (你熟悉的 composer 接管界面)交给用户决定。浏览器半区是只读的:审计 tab 与详情槽位都可以缺失,
+> 不影响闸门本身。
+
+## 截图
+
+![DSH 里的写入闸门:带结构化 diff 的审批卡片与审计 tab](assets/screenshots/zh/overview.png)
+
+*闸门在 `edit src/lib/auth.ts` 真正执行前把它拦住:平台审批卡片接管输入区,右侧栏同步显示审计 tab。*
+
+<details>
+<summary><b>更多截图</b> · More screenshots</summary>
+
+![带结构化 diff 的审批卡片](assets/screenshots/zh/approval.png)
+
+*审批卡片:同一处改动以结构化 hunk 呈现 —— 旧/新行号双栏、`+` 绿 / `-` 红、每个 hunk 可折叠。上方那一行标题是平台的 `displayReason`;diff 只进这个详情槽位。*
+
+![apply_patch 审批](assets/screenshots/zh/patch.png)
+
+*`apply_patch` 没有单一 `file_path`,所以预览就是补丁本身:先列出涉及的文件,它们必须全部命中白名单,闸门才会安静放行。*
+
+![审计 tab](assets/screenshots/zh/audit.png)
+
+*审计 tab:本会话闸门问过什么、每次怎么结束 —— 等待决定 / 已放行 / 已拒绝 / 已取消 / 会话内已放行。*
+
+两个界面的内容都由真实组件 + 固定夹具渲染,[`tools/screenshot/`](tools/screenshot/) 生成(`pnpm screenshots`);窗口外壳是仿制,卡片内容与 tab 就是实际发布的那份代码。
+
+</details>
 
 ## 它能做什么
 
@@ -48,10 +74,22 @@ dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 | `enabled` | `false` | 总开关 |
 | `tools` | `["write","edit","apply_patch"]` | 需要审批的工具名 |
 | `allowPaths` | `[]` | 免审批 glob(`docs/**`、`*.md`、…) |
-| `previewChars` | `400` | 审批文案里预览的字符预算 |
+| `previewChars` | `400` | 审批文案里纯文本回退预览的字符预算 |
+| `detailChars` | `4000` | 卡片详情槽位里结构化 diff 的字符预算 |
 | `rememberApprovals` | `false` | 本会话内同一「工具 + 路径」放行后不再询问 |
 
-四个字段都是 `.volatile()`,改了即时生效,无需重挂载。
+六个字段都是 `.volatile()`,改了即时生效,无需重挂载。
+
+### 看不到弹窗?
+
+闸门只在「这次调用真的能问到人」时才询问:
+
+1. 插件已启用(`enabled: true`,默认是关的);
+2. 工具在 `tools` 里,且路径没有被 `allowPaths` 覆盖;
+3. 会话审批策略是 `ask` —— 如果是 `never`(`danger-full-access` 预设),平台会不弹窗直接拒绝,
+   闸门只能让行,审计 tab 也会是空的。
+
+另外确认这次调用真的在写文件:只读操作和 `bash` 之类的写入不在闸门范围内。
 
 ## 工作原理
 
@@ -79,7 +117,7 @@ approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 
 |---|---|
 | 失败方向 | 自己从不拒绝;没有审批通道、没有 agent、没有交互式策略时让行 |
 | 顺序 | 先 `next()`;下游拒绝优先且跳过弹窗,下游的 ask 保留原文案 |
-| 预览预算 | `previewChars`(80–4000)限制进入审批文案的内容 |
+| 预览预算 | `previewChars`(80–4000)限制纯文本回退;`detailChars`(400–20000)限制结构化 hunk |
 | 预览读取 | 只有下游放行后才读一次目标文件;≤96 KiB、≤1.5 s、随 `exec.signal` 取消,任何失败都回退摘要 |
 | 记忆授权 | 以「会话 + 工具 + 路径」为键,依据已提交的 `approval/asked`/`approval/decided` 审计对学习;不落盘、不记忆 `apply_patch`、默认关闭 |
 | 路径匹配 | 后缀感知的 glob;`*` 不跨 `/`,`**/` 只跨整段目录,`..` 永不匹配 |
@@ -92,19 +130,23 @@ approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 
 
 ```bash
 pnpm install
-pnpm test        # 101 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
+pnpm test        # 106 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
 pnpm typecheck
 pnpm build       # lib/index.js(Host ESM)+ lib/client.js(浏览器 bundle)
 pnpm smoke       # Host:pass / ask / allowlist / 穿透路径 / disabled / headless / 非交互策略 /
                  # 补丁预览 / diff / 补丁白名单 / 记忆;Client:tab、槽位与 Remote 挂载
+pnpm screenshots # 用 lib/client.js 重新渲染 assets/screenshots/{en,zh}(用你本机已装的 Chrome)
 ```
 
 平台事实(`exec` 形状、判决形状、`ask` → approval 的路径、浏览器半区)见 [`docs/design.md`](docs/design.md);
-已交付与下一步(结构化 diff 详情、hunk 折叠)见 [`ROADMAP.md`](ROADMAP.md)。
+已交付与下一步见 [`ROADMAP.md`](ROADMAP.md)。README 里的截图由 [`tools/screenshot/`](tools/screenshot/)
+生成:一个只在本机跑的夹具,把构建产物挂进仿制的 DSH 窗口里。
 
 ## 已知限制
 
-- 审批文案是纯文本且宽度受限;在审批卡片开放自定义 slot 之前,没有富 diff 视图。
+- 卡片标题保持一行(工具、目标、hunk 与行数):平台按 15px 渲染且不保留换行。diff 本身走卡片的详情槽位,
+  只有平台把 `conversation.approval.detail` 组合进来才有 —— 没有它就是受 `previewChars` 限制的纯文本回退,
+  而不是坏掉的卡片。
 - `apply_patch` 的入参是补丁而不是 `file_path`:预览就是补丁本身(列出并校验涉及的文件),而不是拿当前文件
   重建出来的 diff。
 - diff 需要目标可读:超过 96 KiB、二进制、文件系统慢或出错、或该 profile 没有 `ctx.fs` 时,显示摘要预览。

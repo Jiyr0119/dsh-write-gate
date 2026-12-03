@@ -7,7 +7,7 @@
  *
  * @module @jiyr0119/dsh-write-gate/host/gate
  */
-import { DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from '../shared'
+import { DEFAULT_DETAIL_CHARS, DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from '../shared'
 import type { GatePlan, GatePolicy } from '../shared'
 import { parsePatchPaths, patchText } from './patch'
 
@@ -32,6 +32,7 @@ export interface GateConfig {
   readonly tools?: Live<readonly string[]>
   readonly allowPaths?: Live<readonly string[]>
   readonly previewChars?: Live<number>
+  readonly detailChars?: Live<number>
   readonly rememberApprovals?: Live<boolean>
 }
 
@@ -55,6 +56,7 @@ export function resolvePolicy(config: GateConfig): GatePolicy {
     tools: readSetting(config.tools, DEFAULT_TOOLS, (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
     allowPaths: readSetting(config.allowPaths, [], (value): value is readonly string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string')),
     previewChars: readSetting(config.previewChars, DEFAULT_PREVIEW_CHARS, (value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 80),
+    detailChars: readSetting(config.detailChars, DEFAULT_DETAIL_CHARS, (value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 400),
     rememberApprovals: readSetting(config.rememberApprovals, false, (value): value is boolean => typeof value === 'boolean'),
   }
 }
@@ -62,6 +64,11 @@ export function resolvePolicy(config: GateConfig): GatePolicy {
 /** Character budget for one preview body, clamped to a readable floor. */
 export function previewBudget(policy: GatePolicy): number {
   return Math.max(80, Math.floor(policy.previewChars))
+}
+
+/** Character budget for the structured detail slot, clamped above the title budget. */
+export function detailBudget(policy: GatePolicy): number {
+  return Math.max(400, Math.floor(policy.detailChars))
 }
 
 /** Assert an object payload. */
@@ -215,9 +222,11 @@ export function planGate(input: PlanGateInput): GatePlan | null {
   const preview = buildPreview(tool, record, budget)
   const target = path === undefined ? '' : ` ${path}`
   const reason = `write-gate: ${tool}${target}`
+  const files = patchPaths.length > 0 ? patchPaths : path === undefined ? undefined : [path]
   return {
     tool,
     ...(path === undefined ? {} : { path }),
+    ...(files === undefined ? {} : { files }),
     reason,
     displayReason: `${reason}\n\n${preview}`,
   }

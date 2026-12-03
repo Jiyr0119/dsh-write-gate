@@ -40,12 +40,12 @@ function mount(config, policy = 'ask', services = {}) {
       fn()
     },
   }
-  plugin.apply(ctx, config)
+  const ledger = plugin.apply(ctx, config)
   if (listener === null) throw new Error('apply() did not register a tools/pre-execute listener')
   const emit = (event, ...args) => {
     for (const fn of handlers.get(event) ?? []) fn(...args)
   }
-  return Object.assign(listener, { emit })
+  return Object.assign(listener, { emit, ledger })
 }
 
 const text = (decision) => (typeof decision.displayReason === 'string' ? decision.displayReason : decision.displayReason?.en ?? '')
@@ -82,12 +82,17 @@ const patched = await enabled(
     name: 'apply_patch',
     arguments: { input: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-old\n+new\n*** End Patch' },
     agent,
+    callId: 'smoke-patch',
   },
   next,
 )
 if (patched.kind !== 'ask') throw new Error('apply_patch must be gated')
-if (!text(patched).includes('patch:') || !text(patched).includes('*** Update File')) {
-  throw new Error(`apply_patch preview must read the real "input" argument, got: ${text(patched)}`)
+if (text(patched) !== 'write-gate: apply_patch · 1 hunk · +1 -1') {
+  throw new Error(`apply_patch title must stay one line, got: ${text(patched)}`)
+}
+const patchDetail = enabled.ledger.detail('smoke-patch')
+if (patchDetail === undefined || !patchDetail.text.includes('*** Update File: src/a.ts')) {
+  throw new Error('apply_patch detail must be captured for the card body')
 }
 
 const diffServices = {
@@ -98,13 +103,23 @@ const diffServices = {
     readText: async () => 'a\nb\n',
   },
 }
-const diffed = await mount({ enabled: true }, 'ask', diffServices)(
-  { name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent },
+const diffGate = mount({ enabled: true }, 'ask', diffServices)
+const diffed = await diffGate(
+  { callId: 'smoke-diff', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent },
   next,
 )
-if (!text(diffed).includes('~ a.ts: 2 → 2 lines') || !text(diffed).includes('+X')) {
-  throw new Error(`a readable target must be diffed, got: ${text(diffed)}`)
+if (text(diffed) !== 'write-gate: write a.ts · 1 hunk · +1 -1') {
+  throw new Error(`a readable target must keep a one-line title, got: ${text(diffed)}`)
 }
+const diffDetail = diffGate.ledger.detail('smoke-diff')
+if (diffDetail === undefined || !diffDetail.text.includes('~ a.ts: 2 → 2 lines') || diffDetail.hunks?.[0]?.path !== 'a.ts') {
+  throw new Error('a readable target must produce a path-tagged diff detail')
+}
+const wideDetail = await mount({ enabled: true, previewChars: 120, detailChars: 4000 }, 'ask', diffServices)(
+  { callId: 'smoke-wide', name: 'write', arguments: { file_path: 'a.ts', content: `${'a\n'.repeat(40)}X\n` }, agent },
+  next,
+)
+if (wideDetail.kind !== 'ask') throw new Error('the wide preview must still ask')
 
 const patchAllowed = await mount({ enabled: true, allowPaths: ['docs/**'] })(
   { name: 'apply_patch', arguments: { input: '*** Update File: docs/a.md\n@@\n-x\n+y' }, agent },

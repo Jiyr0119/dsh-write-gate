@@ -77,6 +77,28 @@ describe('enrichPreview / write', () => {
   })
 })
 
+describe('enrichPreview / budgets', () => {
+  it('sizes the plain text with `budget` and the structured hunks with `detailBudget`', async () => {
+    const before = Array.from({ length: 60 }, (_, index) => `line ${String(index)}`).join('\n')
+    const detail = await enrichPreview(
+      {
+        tool: 'edit',
+        args: { file_path: 'a.ts', old_string: 'line 30', new_string: 'line 30 changed' },
+        path: 'a.ts',
+        budget: 120,
+        detailBudget: 4000,
+      },
+      { reader: reader({ 'a.ts': before }) },
+    )
+    // The title fallback stays tiny; the card detail keeps the whole hunk.
+    expect((detail?.text.length ?? 0)).toBeLessThan(200)
+    expect(detail?.hunks?.[0]?.lines.length ?? 0).toBeGreaterThan(3)
+    expect(detail?.truncated).toBe(false)
+    expect(detail?.hunks?.[0]?.path).toBe('a.ts')
+    expect(detail?.files).toEqual(['a.ts'])
+  })
+})
+
 describe('enrichPreview / edit', () => {
   it('diffs the intended replacement', async () => {
     const detail = await enrichPreview(edit('a.ts', 'b', 'X'), { reader: reader({ 'a.ts': 'a\nb\nc\n' }) })

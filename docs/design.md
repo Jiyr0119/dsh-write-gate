@@ -63,7 +63,8 @@ ctx.on("tools/pre-execute", async (exec, next) => {
 enabled        总开关(默认 false)
 tools          需要审批的工具名(默认 write/edit/apply_patch)
 allowPaths     免审批路径 glob(默认空;`docs/**`、`*.md` 这类)
-previewChars   审批文案里预览的字符预算(默认 400)
+previewChars   审批文案里纯文本回退预览的字符预算(默认 400)
+detailChars    卡片详情槽位里结构化 diff 的字符预算(默认 4000)
 ```
 
 - **后缀匹配**:`docs/**` 同时匹配 `docs/a.md`、`./docs/a.md`、`/repo/docs/a.md`、`C:\repo\docs\a.md`,
@@ -74,7 +75,8 @@ previewChars   审批文案里预览的字符预算(默认 400)
 - **`apply_patch` 逐路径白名单**:解析 `*** Update File:` / `*** Add File:` / `*** Delete File:` /
   `*** Move to:` 的全部路径;每个都命中 `allowPaths` 才整体放行。无法归因到路径的补丁仍然审批。
 - **预览**:`write` / `edit` 走真 diff(见 §3.1);拿不到可读目标时回退成摘要(行数/字节 + 前几行)。
-  全部按 `previewChars` 截断,不会把整个文件塞进审批条;截断不会切断 UTF-16 代理对(emoji)。
+  纯文本回退按 `previewChars` 截断,结构化 hunk 按 `detailChars` 截断;两处都不会把整个文件塞进审批条,
+  截断不会切断 UTF-16 代理对(emoji)。
 
 ### 3.1 预览读取与 diff(0.3.0)
 
@@ -163,7 +165,7 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 
 ## 7. 验证现状
 
-- `pnpm test`:76 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
+- `pnpm test`:106 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
 - `pnpm typecheck` / `pnpm build`(23.5 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
   pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单)
 - **未做**:真机开启后的完整审批走查(需要安装并打开开关)、与 auto-review 同时启用时的顺序验证

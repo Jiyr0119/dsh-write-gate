@@ -106,10 +106,12 @@ if (contribution.descriptors.some((descriptor) => descriptor.namespace !== 'writ
 const detailDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'detail')
 const detailPayload = detailDescriptor.result.create().parse({
   text: '@@ -1,1 +1,1 @@\n-a\n+b',
+  summary: 'write-gate: edit a.ts · 1 hunk · +1 -1',
   files: ['a.ts'],
   truncated: true,
   hunks: [{
     header: '@@ -1,1 +1,1 @@',
+    path: 'a.ts',
     oldStart: 1,
     oldCount: 1,
     newStart: 1,
@@ -121,11 +123,18 @@ if (detailPayload.hunks?.[0]?.lines?.[1]?.newLine !== 1) throw new Error('detail
 if (detailPayload.files?.[0] !== 'a.ts' || detailPayload.truncated !== true) {
   throw new Error('detail codec did not parse files/truncated')
 }
+if (detailPayload.hunks?.[0]?.path !== 'a.ts') throw new Error('detail codec dropped the hunk path')
+if (detailPayload.summary !== 'write-gate: edit a.ts · 1 hunk · +1 -1') throw new Error('detail codec dropped the summary')
 
 const auditDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'audit')
 const auditPayload = auditDescriptor.result.create().parse({
-  entries: [{ at: 1, tool: 'write', path: 'a.ts', outcome: 'allowed-once' }],
+  entries: [{ at: 1, tool: 'write', path: 'a.ts', outcome: 'allowed-once', callId: 'c1' }],
 })
 if (auditPayload.entries?.[0]?.outcome !== 'allowed-once') throw new Error('audit codec did not parse an entry')
+if (auditPayload.entries?.[0]?.callId !== 'c1') throw new Error('audit codec dropped the call id')
+const patchEntry = auditDescriptor.result.create().parse({
+  entries: [{ at: 2, tool: 'apply_patch', outcome: 'asked', files: ['a.ts', 'b.ts'] }],
+})
+if (patchEntry.entries?.[0]?.files?.length !== 2) throw new Error('audit codec dropped the file list')
 
 console.log(`ok: ${expectedId}/client registers the audit tab, approval detail slot, and writeGate Remote`)

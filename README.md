@@ -6,8 +6,34 @@ A pre-write approval gate for the **DeepSeek Harness**. It hooks the platform's
 `tools/pre-execute` waterfall and turns `write` / `edit` / `apply_patch` into an approval question before
 the tool body runs.
 
-> Status: **opt-in, host-only**. Off until you enable it; it never denies on its own — the platform's
-> approval seam (the composer takeover you already know) is where the user decides.
+> Status: **opt-in**. Off until you enable it; it never denies on its own — the platform's approval seam
+> (the composer takeover you already know) is where the user decides. The browser half is read-only: the audit
+> tab and the card detail slot can both be missing without affecting the gate.
+
+## Screenshots
+
+![The write gate inside DSH: the approval card with a structured diff, and the audit tab](assets/screenshots/en/overview.png)
+
+*The gate holding `edit src/lib/auth.ts` before the tool body runs: the platform's approval card replaces the composer, and the audit tab sits in the right sidebar.*
+
+<details>
+<summary><b>More screenshots</b> · 更多截图</summary>
+
+![Approval card with a structured diff](assets/screenshots/en/approval.png)
+
+*The approval card: the same change as structured hunks — old/new line-number gutters, `+` green / `-` red, each hunk foldable. The one-line title above it is the platform's `displayReason`; the diff itself only enters this slot.*
+
+![apply_patch approval](assets/screenshots/en/patch.png)
+
+*`apply_patch` carries no single `file_path`, so its preview is the patch itself: the touched files are listed, and every one of them has to be allowlisted before the gate stays quiet.*
+
+![Audit tab](assets/screenshots/en/audit.png)
+
+*The audit tab: what the gate asked in this session and how each ask ended — asked, allowed, rejected, cancelled, or remembered for the session.*
+
+Both surfaces are rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`pnpm screenshots`) — the window chrome is a mock, the card body and the tab are what ships.
+
+</details>
 
 ## What it does
 
@@ -54,10 +80,22 @@ Then enable it in DSH settings → Plugins → Write Gate (`enabled`), because i
 | `enabled` | `false` | Master switch |
 | `tools` | `["write","edit","apply_patch"]` | Tool names that require approval |
 | `allowPaths` | `[]` | Globs that pass without asking (`docs/**`, `*.md`, …) |
-| `previewChars` | `400` | Character budget for the preview inside the approval text |
+| `previewChars` | `400` | Character budget for the plain-text fallback preview in the approval text |
+| `detailChars` | `4000` | Character budget for the structured diff in the card's detail slot |
 | `rememberApprovals` | `false` | Stop asking again for the same tool + path once approved in this session |
 
 All fields are `.volatile()`: edits apply without remounting the plugin.
+
+### Not seeing a prompt?
+
+The gate only asks when the call can actually reach a human:
+
+1. the plugin is enabled (`enabled: true` — it ships off);
+2. the tool is in `tools` and its path is not covered by `allowPaths`;
+3. the session approval policy is `ask` — with `never` (the `danger-full-access` preset) the platform
+   would reject without a dialog, so the gate stands aside and the audit tab stays empty.
+
+Also check that the session really wrote a file: reads and `bash`-based writes are outside the gate.
 
 ## How it works
 
@@ -87,7 +125,7 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 |---|---|
 | Failure mode | never denies by itself; without a seam, an agent, or an interactive policy it stands aside |
 | Ordering | `next()` runs first; downstream denials win and skip the dialog; a downstream ask keeps its text |
-| Preview budget | `previewChars` (80–4000) caps what enters the approval text |
+| Preview budget | `previewChars` (80–4000) caps the plain-text fallback; `detailChars` (400–20000) caps the structured hunks |
 | Preview read | one `ctx.fs` read of the target only after downstream allows; ≤96 KiB, ≤1.5 s, `exec.signal`-bound, any failure falls back to the summary |
 | Remembered grants | keyed by session + tool + path, learned from the committed `approval/asked`/`approval/decided` audit pair, never persisted, never for `apply_patch`, off unless enabled |
 | Path matching | suffix-aware globs; `*` never crosses `/`, `**/` spans whole directories, `..` never matches |
@@ -100,21 +138,25 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 
 ```bash
 pnpm install
-pnpm test        # 101 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
+pnpm test        # 106 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
 pnpm typecheck
 pnpm build       # lib/index.js (host ESM) + lib/client.js (browser bundle)
 pnpm smoke       # host: pass / ask / allowlist / traversal / disabled / headless / non-interactive /
                  # patch / diff / patch-allowlist / remembered; client: tab, slots and Remote mount
+pnpm screenshots # re-render assets/screenshots/{en,zh} from lib/client.js (uses your installed Chrome)
 ```
 
 Read [`docs/design.md`](docs/design.md) for the verified platform facts (`exec` shape, decision shape, the
-`ask` → approval path, the client half) and [`ROADMAP.md`](ROADMAP.md) for what shipped and what comes next
-(structured diff detail, hunk folding).
+`ask` → approval path, the client half) and [`ROADMAP.md`](ROADMAP.md) for what shipped and what comes next.
+The README screenshots are produced by [`tools/screenshot/`](tools/screenshot/), a dev-only harness that mounts
+the built client bundle in a mock DSH window.
 
 ## Known limits
 
-- The approval text is plain text with a width constraint; there is no rich diff view until the approval card
-  exposes a custom slot.
+- The card title is one line — tool, target, hunk and line counts — because the platform renders it at 15px
+  without preserving newlines. The diff itself lives in the card's detail slot, which only exists where the
+  platform composes `conversation.approval.detail`; without it you get the plain-text fallback bounded by
+  `previewChars`, not a broken card.
 - `apply_patch` carries a patch, not a `file_path`: its preview is the patch itself (with the touched files
   listed and allowlisted), not a diff reconstructed against the current files.
 - A diff needs a readable target: files over 96 KiB, binaries, a slow or failing filesystem, or a profile with

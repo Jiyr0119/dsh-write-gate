@@ -1,6 +1,6 @@
 {
   "name": "@jiyr0119/dsh-write-gate",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "DeepSeek Harness 写入前审阅闸门:在 write/edit/apply_patch 真正执行前,用平台审批席位把改动摘要交给用户放行或拒绝 | Pre-write review gate for DSH: asks for approval on write/edit/apply_patch before the tool body runs, with path allowlists and a bounded preview.",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,7 @@
   },
   "files": [
     "lib",
+    "assets",
     "cordis.patch.yml",
     "docs",
     "README.md",
@@ -57,6 +58,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke-host.mjs && node scripts/smoke-client.mjs",
+    "screenshots": "node tools/screenshot/capture.mjs",
     "clean": "rm -rf lib"
   },
   "dependencies": {
@@ -67,6 +69,7 @@
     "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
     "@types/node": "^22.0.0",
     "@types/react": "^18.3.32",
+    "playwright": "^1.65.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tsdown": "^0.22.14",

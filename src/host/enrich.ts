@@ -32,8 +32,10 @@ export interface PreviewInput {
   readonly args: Readonly<Record<string, unknown>>
   /** Target path for `write` / `edit`; absent for `apply_patch`. */
   readonly path?: string
-  /** Character budget for the whole preview body. */
+  /** Character budget for the plain-text preview body. */
   readonly budget: number
+  /** Character budget for the structured hunks; defaults to `budget`. */
+  readonly detailBudget?: number
   /** Tool execution signal; a cancelled call falls back to the cheap preview. */
   readonly signal?: AbortSignal
 }
@@ -86,13 +88,32 @@ export function applyEdit(before: string, args: Readonly<Record<string, unknown>
   return after + before.slice(cursor)
 }
 
+/** Cut text at a line boundary so a budget never splits a diff line in half. */
+function clipLines(text: string, budget: number): string {
+  if (text.length <= budget) return text
+  const kept: string[] = []
+  let used = 0
+  for (const line of text.split('\n')) {
+    if (used + line.length + 1 > budget) break
+    used += line.length + 1
+    kept.push(line)
+  }
+  return `${kept.join('\n')}\n…`
+}
+
 /** Header line plus a bounded diff body, or a "no change" sentence. */
-function diffPreview(path: string, before: string, after: string, budget: number): PreviewDetail {
-  if (before === after) return { text: `no change: ${path} already has this content` }
+function diffPreview(path: string, before: string, after: string, budget: number, hunkBudget: number): PreviewDetail {
+  if (before === after) return { text: `no change: ${path} already has this content`, files: [path] }
   const header = `~ ${path}: ${String(lineCount(before))} → ${String(lineCount(after))} lines`
-  const set = diffHunks(before, after, { budget: Math.max(80, budget - header.length - 1) })
-  if (set.hunks.length === 0) return { text: `no change: ${path} already has this content` }
-  return { text: `${header}\n${renderHunks(set)}`, hunks: set.hunks, truncated: set.truncated }
+  const set = diffHunks(before, after, { budget: hunkBudget })
+  if (set.hunks.length === 0) return { text: `no change: ${path} already has this content`, files: [path] }
+  const hunks = set.hunks.map((hunk) => ({ ...hunk, path }))
+  return {
+    text: clipLines(`${header}\n${renderHunks(set)}`, budget),
+    hunks,
+    files: [path],
+    truncated: set.truncated,
+  }
 }
 
 /**
@@ -137,7 +158,7 @@ export async function enrichPreview(input: PreviewInput, deps: PreviewDeps = {})
   if (input.tool === 'apply_patch') {
     const text = patchText(input.args)
     if (text === undefined) return null
-    const structure = parsePatchStructure(text, input.budget)
+    const structure = parsePatchStructure(text, Math.max(400, input.detailBudget ?? input.budget))
     return {
       text: renderPatchPreview(text, input.budget),
       hunks: structure.hunks,
@@ -148,17 +169,18 @@ export async function enrichPreview(input: PreviewInput, deps: PreviewDeps = {})
   const { path } = input
   const { reader } = deps
   if (path === undefined || reader === undefined) return null
+  const hunkBudget = Math.max(400, input.detailBudget ?? input.budget)
 
   const before = await readWithTimeout(reader, path, deps.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS, input.signal)
   if (before === undefined) return null
 
   if (input.tool === 'write') {
     const after = typeof input.args.content === 'string' ? input.args.content : undefined
-    return after === undefined ? null : diffPreview(path, before, after, input.budget)
+    return after === undefined ? null : diffPreview(path, before, after, input.budget, hunkBudget)
   }
   if (input.tool === 'edit') {
     const after = applyEdit(before, input.args)
-    return after === null ? null : diffPreview(path, before, after, input.budget)
+    return after === null ? null : diffPreview(path, before, after, input.budget, hunkBudget)
   }
   return null
 }

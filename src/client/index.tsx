@@ -235,7 +235,7 @@ function applyImpl(ctx: CtxLike): void {
   try {
     slots.inject('conversation.approval.detail', () => slots.register(
       { name: 'conversation.approval.detail', key: TAB_ID },
-      (props: never) => <SafeBoundary><ApprovalDetail {...(props as unknown as { callId?: string })} /></SafeBoundary>,
+      (props: never) => <SafeBoundary><ApprovalDetail {...(props as unknown as { callId?: string })} t={tr} /></SafeBoundary>,
     ))
   } catch {
     // No approval card in this composition.
