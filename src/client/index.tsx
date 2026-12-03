@@ -11,9 +11,11 @@
  */
 import { Component, type ReactNode } from 'react'
 import { ApprovalDetail } from './approval-detail'
+import { ConfigPanel } from './config-panel'
 import { DICTS, LOCALE_IDS } from './locales'
 import { Panel } from './panel'
 import { GATE_CONTRIBUTION, setGateFace, type RemoteLike } from './remote'
+import { PACKAGE_NAME } from '../shared'
 
 /** Locale namespace: unique per plugin, never a built-in id. */
 const NS = 'dsh-write-gate'
@@ -21,8 +23,11 @@ const NS = 'dsh-write-gate'
 /** Tab identity, stable across renders. */
 const TAB_ID = 'write-gate-audit'
 
-/** Tab kind the sidebar opens. */
+/** Tab kind the sidebar opens; also the Host row id the settings namespace is keyed by. */
 const TAB_KIND = 'write-gate'
+
+/** Host plugin row id (`cordis.patch.yml`), which doubles as the settings namespace. */
+const ROW_ID = 'write-gate'
 
 interface LocaleLike {
   register(ns: string, locale: string, dict: Record<string, string>): () => void
@@ -32,9 +37,19 @@ interface LocaleLike {
 interface SlotsLike {
   inject(name: string, fn: () => unknown): unknown
   register(
-    options: { name: string; id?: string; key?: string; order?: number; label?: string | (() => string) },
+    options: { name: string; id?: string; key?: string; order?: number; label?: string | (() => string); locale?: string },
     component: (props: never) => ReactNode,
   ): unknown
+}
+
+/** The slice of `configForms` this page uses. */
+interface ConfigFormsLike {
+  get(namespace: string): {
+    getSnapshot(): { status: 'loading' | 'ready' | 'unavailable'; value: unknown; writable: boolean; revision: number | undefined }
+    subscribe(listener: () => void): () => void
+    set(field: string, value: unknown): Promise<boolean>
+  }
+  whileServed(namespaces: readonly string[], register: (served: ReadonlySet<string>) => () => void): () => void
 }
 
 interface TabDefinition {
@@ -229,6 +244,24 @@ function applyImpl(ctx: CtxLike): void {
     })
   } catch {
     // Older composition without the right sidebar.
+  }
+
+  // Row configuration page: the only in-product way to flip `enabled`. Registered through
+  // `configForms.whileServed`, so a composition without the settings service shows nothing.
+  try {
+    ctx.inject(['configForms'], (scope) => {
+      const scoped = scope as unknown as { configForms?: ConfigFormsLike; effect(fn: () => () => void): void }
+      const forms = scoped.configForms
+      if (forms === undefined || typeof forms.whileServed !== 'function') return
+      const form = forms.get(ROW_ID)
+      const off = forms.whileServed([ROW_ID], () => slots.inject('plugins.row.config', () => slots.register(
+        { name: 'plugins.row.config', key: `${PACKAGE_NAME}#${ROW_ID}`, locale: NS },
+        (props: never) => <SafeBoundary><ConfigPanel t={tr} form={form} {...(props as unknown as { view?: 'page' | 'summary' })} /></SafeBoundary>,
+      )) as () => void)
+      scoped.effect(() => off)
+    })
+  } catch {
+    // No settings service in this composition: the profile patch remains the only switch.
   }
 
   // Diff detail inside the platform approval card.

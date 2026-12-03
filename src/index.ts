@@ -126,25 +126,33 @@ function canPrompt(ctx: Context, agent: unknown): boolean {
   return approvalPolicy(seam, session) === 'ask'
 }
 
+/** Localized one-line card title. */
+interface SummaryText {
+  /** English copy, also the fallback every other locale resolves through. */
+  readonly en: string
+  /** Chinese copy. */
+  readonly zh: string
+}
+
 /**
- * Append this gate's preview to an ask another listener already raised, keeping that ask's
- * reason and identity. Overwriting it would drop the downstream reason from the dialog.
+ * Append this gate's text to an ask another listener already raised, keeping that ask's
+ * reason and identity. Only locales the downstream listener supplied are extended: adding
+ * a locale it never wrote would make the resolver pick ours and hide its reason.
  * @param downstream - the ask the rest of the waterfall returned.
- * @param preview - this gate's text.
+ * @param preview - this gate's localized text.
  * @returns the same ask carrying both texts.
  */
-function mergeAsk(downstream: GateDecision, preview: string): GateDecision {
+function mergeAsk(downstream: GateDecision, preview: SummaryText): GateDecision {
   const current: Record<string, string> =
     typeof downstream.displayReason === 'string'
       ? { en: downstream.displayReason }
       : { ...(downstream.displayReason ?? { en: '' }) }
-  // Append to every locale the downstream listener supplied: a zh-only card must not lose
-  // this gate's text just because the merge only knew about `en`.
   const merged: Record<string, string> = {}
   for (const key of Object.keys(current)) {
-    merged[key] = [current[key] ?? '', preview].filter((part) => part !== '').join('\n\n')
+    const extra = key === 'zh' ? preview.zh : preview.en
+    merged[key] = [current[key] ?? '', extra].filter((part) => part !== '').join('\n\n')
   }
-  if (Object.keys(merged).length === 0) merged.en = preview
+  if (Object.keys(merged).length === 0) merged.en = preview.en
   // Every key came from the downstream payload, which the seam already localized.
   return { ...downstream, displayReason: merged as unknown as LocalizedText }
 }
@@ -190,7 +198,10 @@ function readerFor(ctx: Context, agent: unknown): PreviewReader | undefined {
       const cwd = await directory.ensure(agent, signal)
       const target = await fs.resolve(path, { cwd, signal })
       const info = await fs.stat(target, signal)
-      if (info === undefined || info.type !== 'file') return undefined
+      // `undefined` from `stat` means the target does not exist: a `write` may be creating it,
+      // so report `null` (empty content) rather than "cannot read".
+      if (info === undefined) return null
+      if (info.type !== 'file') return undefined
       if ((info.size ?? 0) > MAX_READ_BYTES) return undefined
       return await fs.readText(target, signal)
     },
@@ -198,7 +209,7 @@ function readerFor(ctx: Context, agent: unknown): PreviewReader | undefined {
 }
 
 /** Tally additions, removals and hunks across one preview. */
-function tally(hunks: PreviewDetail['hunks']): { hunks: number; add: number; del: number } {
+function tally(hunks: PreviewDetail['hunks'], truncated: boolean): { hunks: number; add: number; del: number; truncated: boolean } {
   let add = 0
   let del = 0
   for (const hunk of hunks ?? []) {
@@ -207,26 +218,51 @@ function tally(hunks: PreviewDetail['hunks']): { hunks: number; add: number; del
       else if (line.kind === 'del') del += 1
     }
   }
-  return { hunks: hunks?.length ?? 0, add, del }
+  return { hunks: hunks?.length ?? 0, add, del, truncated }
+}
+
+/** `+3 -1`, dropping a zero side; `≥` marks a count cut short by the detail budget. */
+function countText(atLeast: string, add: number, del: number): string {
+  return [add > 0 ? `${atLeast}+${String(add)}` : '', del > 0 ? `${atLeast}-${String(del)}` : '']
+    .filter((part) => part !== '')
+    .join(' ')
 }
 
 /**
- * One-line card title: what is about to happen and how big it is. The diff itself belongs
- * to the detail slot — the platform renders the title at 15px without preserving newlines,
- * so a multi-line preview there is unreadable and shows the same diff twice.
+ * One-line card title in both shipped locales: what is about to happen and how big it is.
+ * The title must never contain a newline — the platform renders it at 15px without
+ * preserving them — and a truncated preview reports its counts as a floor.
  * @param plan - the policy decision for this call.
- * @param detail - enriched preview, when it produced hunks.
+ * @param detail - enriched preview; `hunks` may be empty when enrichment failed.
  */
-function summarize(plan: GatePlan, detail: PreviewDetail): string {
-  const target = plan.path === undefined ? '' : ` ${plan.path}`
-  const counts = tally(detail.hunks)
-  const parts = [`write-gate: ${plan.tool}${target}`]
-  if ((plan.files?.length ?? 0) > 1) parts.push(`${String(plan.files?.length)} files`)
-  if (counts.hunks > 0) {
-    parts.push(`${String(counts.hunks)} hunk${counts.hunks === 1 ? '' : 's'}`)
-    parts.push(`+${String(counts.add)} -${String(counts.del)}`)
+function summarize(plan: GatePlan, detail: PreviewDetail): SummaryText {
+  const counts = tally(detail.hunks, detail.truncated === true)
+  const files = plan.files ?? []
+  const single = files.length === 1 ? files[0] : plan.path
+  const target = single === undefined ? '' : ` ${single}`
+  const atLeast = counts.truncated ? '≥' : ''
+  const size = countText(atLeast, counts.add, counts.del)
+
+  const en: string[] = [`write-gate: ${plan.tool}${target}`]
+  const zh: string[] = [`写入闸门: ${plan.tool}${target}`]
+  if (files.length > 1) {
+    en.push(`${String(files.length)} files`)
+    zh.push(`${String(files.length)} 个文件`)
   }
-  return parts.join(' · ')
+  if (counts.hunks === 0) {
+    // Enrichment failed (no reader, unreadable target, ambiguous edit): say so instead of
+    // silently showing a bare tool name, and never fall back to multi-line preview text.
+    en.push('preview')
+    zh.push('预览')
+    return { en: en.join(' · '), zh: zh.join(' · ') }
+  }
+  en.push(`${atLeast}${String(counts.hunks)} hunk${counts.hunks === 1 ? '' : 's'}`)
+  zh.push(`${atLeast}${String(counts.hunks)} 处改动`)
+  if (size !== '') {
+    en.push(size)
+    zh.push(size)
+  }
+  return { en: en.join(' · '), zh: zh.join(' · ') }
 }
 
 /**
@@ -252,7 +288,7 @@ async function describe(
       { reader: readerFor(ctx, exec.agent) },
     )
     if (detail === null) return { text: plan.displayReason }
-    return { ...detail, summary: summarize(plan, detail) }
+    return { ...detail, summary: summarize(plan, detail).en }
   } catch {
     return { text: plan.displayReason }
   }
@@ -286,7 +322,7 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     const downstream = await next()
     if (downstream.kind === 'ask') {
       const askSession = sessionOf(exec.agent)
-      if (askSession === undefined) return mergeAsk(downstream, plan.displayReason)
+      if (askSession === undefined) return mergeAsk(downstream, summarize(plan, { text: plan.displayReason }))
       // Another listener already raised the question; still capture the diff and the audit
       // entry for it, otherwise the detail slot, the audit tab and `rememberApprovals` all
       // go blind exactly in the composed case.
@@ -299,8 +335,7 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
       const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
       ledger.noteAsk(callIdOf(exec), askSession, meta)
       ledger.noteDetail(callIdOf(exec), detail)
-      const hasHunks = (detail.hunks?.length ?? 0) > 0
-      return mergeAsk(downstream, hasHunks ? (detail.summary ?? detail.text) : plan.displayReason)
+      return mergeAsk(downstream, summarize(plan, detail))
     }
     if (downstream.kind !== 'allow') return downstream
     const session = sessionOf(exec.agent)
@@ -319,10 +354,9 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     // Park the key before the platform appends the audit pair that will confirm or drop it.
     if (session !== undefined) ledger.noteAsk(callIdOf(exec), session, meta)
     ledger.noteDetail(callIdOf(exec), detail)
-    // Structured hunks mean the card body has the diff: keep the title to one line. Without
-    // hunks the title is the only surface left, so it keeps the plain-text preview.
-    const hasHunks = (detail.hunks?.length ?? 0) > 0
-    return { kind: 'ask', reason: plan.reason, displayReason: { en: hasHunks ? (detail.summary ?? detail.text) : detail.text } }
+    // Always one line: the platform renders this title at 15px without honoring newlines.
+    const title = summarize(plan, detail)
+    return { kind: 'ask', reason: plan.reason, displayReason: { en: title.en, zh: title.zh } }
   }, { prepend: true })
   ctx.effect(() => dispose)
   return ledger

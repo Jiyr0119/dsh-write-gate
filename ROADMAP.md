@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.6.1** · 目标平台:**DSH 0.2.2-rc.5**(npm `latest`)
+> 基线:**v0.6.2** · 目标平台:**DSH 0.2.2-rc.5**(npm `latest`)
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -16,8 +16,8 @@
 | 策略 | 工具过滤、后缀感知路径 glob(含 `..` 拒绝)、`apply_patch` 逐路径白名单、预览字符预算、可选的会话内记忆授权 |
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
-| 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`),只读,经自建 `writeGate` Remote |
-| 质量 | 106 个用例 + host/client 双冒烟 |
+| 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
+| 质量 | 113 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -63,9 +63,13 @@
 > 依据:2026-12-03 的发布后评审(产品 / UX / 架构三方,缺陷均有代码或平台源码证据)。
 > 平台约束一律以 DSH **0.2.2-rc.5** 为准。
 
-### 2.1 0.6.2 — 发布后止血 · 规模 S–M
+### 2.1 0.6.2 — 发布后止血 · 规模 S–M · ✅ v0.6.2
 
-0.6.1 把 diff 从标题搬进详情槽位,但评审确认有 9 处"已发布却没兑现"的问题。0.6.2 只修不新增。
+0.6.1 把 diff 从标题搬进详情槽位,但评审确认有 9 处"已发布却没兑现"的问题。0.6.2 只修不新增
+(唯一的新增是评审要求的行配置页,它关闭的是 U1,不属于功能扩张)。
+
+**交付状态**:F1–F9 全部修复,113 用例 + 双冒烟通过;U1 以「注册 `plugins.row.config` 配置页」解决
+(降级路径:无设置服务的组合仍用 profile patch)。U2 真机矩阵仍待执行。
 
 | # | 问题 | 证据 | 验收 |
 |---|---|---|---|
@@ -81,10 +85,10 @@
 
 另有两项**发布门**验证(需要真机,当前未做):
 
-- **U1 首次使用入口**:插件没有注册 `plugins.row.config`,而平台文档说明行配置页只能由插件自己注册。
-  因此 README 里"设置 → 插件 → Write Gate 打开 `enabled`"很可能没有对应控件。README 已改为可执行步骤
-  (插件页开关只负责挂载;`enabled` 写在 profile 的 `cordis.patch.yml`)。0.6.2 需真机确认后三选一:
-  **注册配置页(M)** / 维持文档方案(S) / 默认 `enabled: true`(S,但改变"装完不拦截"的取舍)。
+- **U1 首次使用入口**(已解决):平台的行配置页只能由插件注册。0.6.2 注册了
+  `plugins.row.config`(`@jiyr0119/dsh-write-gate#write-gate`),经 `configForms` 读写 `enabled` /
+  `rememberApprovals` / `previewChars` / `detailChars` 并写入 profile patch;没有设置服务的组合仍可
+  退回手改 `cordis.patch.yml`。是否真机可见仍需 U2 确认。
 - **U2 真机矩阵**:3 预设(ask / workspace-write / danger-full-access)× 6 场景(新建文件、edit、
   带 `@@` 与不带 `@@` 的 patch、拒绝、记忆、详情与审计下钻、与 auto-review 叠加)。
 

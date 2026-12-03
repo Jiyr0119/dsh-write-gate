@@ -59,8 +59,8 @@
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
-然后在**插件**页启用 `write-gate` 这一行(这只会把它挂载起来),再到 profile 的 `cordis.patch.yml` 里把该行
-配置的 `enabled` 打开 —— 它默认是关的,而且插件目前还没有自带设置页(见 [ROADMAP](ROADMAP.md) 0.6.2):
+然后在**插件**页启用 `write-gate` 这一行,再打开它的**配置**页把 `enabled` 打开 —— 它默认是关的。
+(没有设置服务的组合仍可退回 profile 的 `cordis.patch.yml`,直接改这一行的 `config`):
 
 ```yaml
 - id: write-gate
@@ -138,7 +138,7 @@ approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 
 
 ```bash
 pnpm install
-pnpm test        # 106 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
+pnpm test        # 113 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
 pnpm typecheck
 pnpm build       # lib/index.js(Host ESM)+ lib/client.js(浏览器 bundle)
 pnpm smoke       # Host:pass / ask / allowlist / 穿透路径 / disabled / headless / 非交互策略 /

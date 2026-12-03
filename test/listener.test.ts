@@ -64,7 +64,10 @@ describe('installGate / policy', () => {
     const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, allow)
     expect(decision.kind).toBe('ask')
     expect(decision.reason).toBe('write-gate: write src/a.ts')
-    expect(decision.displayReason?.en).toContain('+ hello')
+    // No filesystem in this mount, so the title degrades to a one-line summary and the
+    // cheap preview stays in the detail payload.
+    expect(decision.displayReason?.en).toBe('write-gate: write src/a.ts · preview')
+    expect(decision.displayReason?.zh).toBe('写入闸门: write src/a.ts · 预览')
   })
 
   it('stands aside when the session policy is never, instead of failing the call closed', async () => {
@@ -112,18 +115,20 @@ describe('installGate / composition', () => {
     expect(decision.kind).toBe('ask')
     expect(decision.reason).toBe('auto review denied tool "write": too broad')
     expect(decision.displayReason?.en).toContain('Auto review denied.')
-    expect(decision.displayReason?.en).toContain('+ hello')
+    // The merge appends the one-line summary, never the multi-line preview.
+    expect(decision.displayReason?.en).toContain('write-gate: write src/a.ts · preview')
+    expect(decision.displayReason?.en).not.toContain('\n+ hello')
     // The preview is appended to every locale the downstream listener supplied; a zh card
     // must not lose this gate's text just because the merge only knew about `en`.
     expect(decision.displayReason?.zh).toContain('自动审查拒绝。')
-    expect(decision.displayReason?.zh).toContain('write-gate: write src/a.ts')
+    expect(decision.displayReason?.zh).toContain('写入闸门: write src/a.ts · 预览')
   })
 
   it('accepts a plain-string displayReason from downstream', async () => {
     const downstream = () => Promise.resolve({ kind: 'ask', reason: 'r', displayReason: 'plain text' })
     const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, downstream)
     expect(decision.displayReason?.en).toContain('plain text')
-    expect(decision.displayReason?.en).toContain('+ hello')
+    expect(decision.displayReason?.en).toContain('write-gate: write src/a.ts · preview')
   })
 
   it('passes a downstream denial through untouched', async () => {
@@ -159,10 +164,12 @@ describe('installGate / composition', () => {
         resolve: () => Promise.reject(new Error('FS_NOT_FOUND')),
       },
     }
-    const call = { name: 'write', arguments: { file_path: 'a.ts', content: 'a\n' }, agent: { session: { id: 's1' } } }
-    const decision = await mount({ approval: { overrideOf: () => 'ask' }, services })(call, allow)
+    const call = { callId: 'fallback-1', name: 'write', arguments: { file_path: 'a.ts', content: 'a\n' }, agent: { session: { id: 's1' } } }
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
+    const decision = await gate(call, allow)
     expect(decision.kind).toBe('ask')
-    expect(decision.displayReason?.en).toContain('+ content: 1 lines')
+    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · preview')
+    expect(gate.ledger.detail('fallback-1')?.text).toContain('+ content: 1 lines')
   })
 
   it('does not read the target when downstream already denies', async () => {
@@ -190,11 +197,50 @@ describe('installGate / composition', () => {
     const withId = { ...patch, callId: 'patch-1' }
     const gate = mount({ approval: { overrideOf: () => 'ask' } })
     const decision = await gate(withId, allow)
-    expect(decision.displayReason?.en).toBe('write-gate: apply_patch · 1 hunk · +1 -1')
+    expect(decision.displayReason?.en).toBe('write-gate: apply_patch src/a.ts · 1 hunk · +1 -1')
     const detail = gate.ledger.detail('patch-1')
     expect(detail?.text).toContain('patch: 6 lines')
     expect(detail?.text).toContain('*** Update File: src/a.ts')
     expect(detail?.hunks?.[0]?.path).toBe('src/a.ts')
+  })
+})
+
+describe('installGate / one-line title', () => {
+  it('keeps the title single-line when the filesystem cannot be read', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'ask' } })
+    const decision = await gate(call, allow)
+    expect(decision.displayReason?.en).not.toContain('\n')
+    expect(decision.displayReason?.en).toBe('write-gate: write src/a.ts · preview')
+  })
+
+  it('localizes the title and omits zero counters', async () => {
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.resolve({ target: 'a.ts' }),
+        stat: () => Promise.resolve({ type: 'file', size: 4 }),
+        readText: () => Promise.resolve('a\nb\n'),
+      },
+    }
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
+    const decision = await gate({ callId: 'zh-1', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session: { id: 's-zh' } } }, allow)
+    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · 1 hunk · +1 -1')
+    expect(decision.displayReason?.zh).toBe('写入闸门: write a.ts · 1 处改动 · +1 -1')
+  })
+
+  it('marks truncated counters as a floor', async () => {
+    const services = {
+      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      fs: {
+        resolve: () => Promise.resolve({ target: 'a.ts' }),
+        stat: () => Promise.resolve({ type: 'file', size: 4 }),
+        readText: () => Promise.resolve(Array.from({ length: 40 }, (_, index) => `line ${String(index)}`).join('\n')),
+      },
+    }
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, detailChars: 400 }, services })
+    const content = Array.from({ length: 40 }, (_, index) => `rewritten ${String(index)} with a longer body`).join('\n')
+    const decision = await gate({ callId: 'trunc-1', name: 'write', arguments: { file_path: 'a.ts', content }, agent: { session: { id: 's-trunc' } } }, allow)
+    expect(decision.displayReason?.en).toContain('≥')
   })
 })
 

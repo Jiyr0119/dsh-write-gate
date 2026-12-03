@@ -74,10 +74,27 @@ const remote = {
   },
 }
 
+/** Stand-in for the platform's `configForms` service, keyed by settings namespace. */
+const configForms = {
+  get(namespace) {
+    return {
+      getSnapshot: () => ({ status: 'ready', value: { enabled: false }, writable: true, revision: 1 }),
+      subscribe: () => () => undefined,
+      set: async () => true,
+      namespace,
+    }
+  },
+  whileServed(namespaces, register) {
+    const off = register(new Set(namespaces))
+    return () => off?.()
+  },
+}
+
 const ctx = {
   get: (name) => (name === 'slots' ? slots : undefined),
   effect: (fn) => fn(),
   inject: (dependencies, callback) => {
+    if (dependencies.includes('configForms')) return callback({ configForms })
     if (dependencies.includes('sidebarRightTabs')) return callback({ sidebarRightTabs })
     if (dependencies.includes('remote')) return callback({ remote })
     if (dependencies.includes('uiSession')) return callback({})
@@ -92,7 +109,12 @@ if (tabDefinition === null) throw new Error('no right-sidebar tab was registered
 if (tabDefinition.id !== 'write-gate-audit' || tabDefinition.kind !== 'write-gate') {
   throw new Error(`unexpected tab definition: ${JSON.stringify(tabDefinition)}`)
 }
-for (const surface of ['sidebar.right.pane.tab:write-gate-audit', 'sidebar.right.pane.tab.title:write-gate-audit', 'conversation.approval.detail:write-gate-audit']) {
+for (const surface of [
+  'sidebar.right.pane.tab:write-gate-audit',
+  'sidebar.right.pane.tab.title:write-gate-audit',
+  'conversation.approval.detail:write-gate-audit',
+  `plugins.row.config:${expectedId}#write-gate`,
+]) {
   if (!surfaces.includes(surface)) throw new Error(`missing slot registration: ${surface}`)
 }
 if (contribution === null) throw new Error('no Remote contribution was mounted')
@@ -137,4 +159,4 @@ const patchEntry = auditDescriptor.result.create().parse({
 })
 if (patchEntry.entries?.[0]?.files?.length !== 2) throw new Error('audit codec dropped the file list')
 
-console.log(`ok: ${expectedId}/client registers the audit tab, approval detail slot, and writeGate Remote`)
+console.log(`ok: ${expectedId}/client registers the audit tab, approval detail, row config page and writeGate Remote`)

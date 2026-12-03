@@ -96,6 +96,28 @@ describe('parsePatchStructure', () => {
     expect(structure.hunks[0]?.lines[0]).toMatchObject({ kind: 'context', oldLine: 10, newLine: 10 })
   })
 
+  it('structures a first update that carries no `@@`', () => {
+    const structure = parsePatchStructure(['*** Update File: a.ts', ' one', '-two', '+TWO'].join('\n'), 4000)
+    expect(structure.hunks).toHaveLength(1)
+    expect(structure.hunks[0]).toMatchObject({ path: 'a.ts', oldStart: 1, oldCount: 2, newStart: 1, newCount: 2 })
+    expect(structure.hunks[0]?.lines.map((line) => line.kind)).toEqual(['context', 'del', 'add'])
+  })
+
+  it('structures an added file whose body has no hunk header', () => {
+    const structure = parsePatchStructure(['*** Begin Patch', '*** Add File: docs/new.md', '+# Title', '+body', '*** End Patch'].join('\n'), 4000)
+    expect(structure.hunks).toHaveLength(1)
+    expect(structure.hunks[0]).toMatchObject({ path: 'docs/new.md', oldCount: 0, newCount: 2 })
+    expect(structure.hunks[0]?.lines.every((line) => line.kind === 'add')).toBe(true)
+  })
+
+  it('structures a deleted file and does not invent context from blank separators', () => {
+    const structure = parsePatchStructure(['*** Delete File: tmp/a.txt', '-one', '-two', '', '*** Add File: b.txt', '+x'].join('\n'), 4000)
+    expect(structure.hunks).toHaveLength(2)
+    expect(structure.hunks[0]).toMatchObject({ path: 'tmp/a.txt', newCount: 0 })
+    expect(structure.hunks[0]?.lines).toHaveLength(2)
+    expect(structure.hunks[1]?.lines).toHaveLength(1)
+  })
+
   it('drops the body beyond the budget', () => {
     const structure = parsePatchStructure(patch, 30)
     expect(structure.truncated).toBe(true)

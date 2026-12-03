@@ -86,29 +86,40 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
   let oldCursor = 1
   let newCursor = 1
   let current: { header: string; oldStart: number; newStart: number; lines: DiffLine[] } | null = null
+  /** A file header opens an implicit hunk: `Add File` / `Delete File` / an update with no `@@`. */
+  let implicit: { header: string; oldStart: number; newStart: number; lines: DiffLine[] } | null = null
   let used = 0
   let truncated = false
 
-  const close = (): void => {
-    if (current === null) return
+  const push = (hunk: { header: string; oldStart: number; newStart: number; lines: DiffLine[] }): void => {
     let oldCount = 0
     let newCount = 0
-    for (const line of current.lines) {
+    for (const line of hunk.lines) {
       if (line.kind !== 'add') oldCount += 1
       if (line.kind !== 'del') newCount += 1
     }
     hunks.push({
-      header: current.header,
+      header: hunk.header,
       path: file,
-      oldStart: current.oldStart,
+      oldStart: hunk.oldStart,
       oldCount,
-      newStart: current.newStart,
+      newStart: hunk.newStart,
       newCount,
-      lines: current.lines,
+      lines: hunk.lines,
     })
-    oldCursor = current.oldStart + oldCount
-    newCursor = current.newStart + newCount
-    current = null
+    oldCursor = hunk.oldStart + oldCount
+    newCursor = hunk.newStart + newCount
+  }
+
+  const close = (): void => {
+    if (implicit !== null) {
+      if (implicit.lines.length > 0) push(implicit)
+      implicit = null
+    }
+    if (current !== null) {
+      push(current)
+      current = null
+    }
   }
 
   for (const line of text.split('\n')) {
@@ -117,6 +128,17 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
       close()
       const name = fileHeader[1]
       if (name !== undefined && name !== '') file = name
+      oldCursor = 1
+      newCursor = 1
+      // The platform accepts an added file, a deleted file and a first update that carry no
+      // `@@` at all; start an implicit hunk so their body still becomes visible structure.
+      implicit = { header: '@@', oldStart: 1, newStart: 1, lines: [] }
+      used += line.length + 1
+      if (used > budget) {
+        implicit = null
+        truncated = true
+        break
+      }
       continue
     }
     if (line.startsWith('@@')) {
@@ -135,8 +157,15 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
       }
       continue
     }
-    if (current === null) continue
-    const kind: DiffLine['kind'] | null = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : line.startsWith(' ') ? 'context' : null
+    const target = current ?? implicit
+    if (target === null) continue
+    // A bare empty line is empty context only inside an explicit `@@` hunk; elsewhere it is
+    // the blank separator between file sections and must not become a fake line.
+    const kind: DiffLine['kind'] | null =
+      line.startsWith('+') ? 'add'
+        : line.startsWith('-') ? 'del'
+          : line.startsWith(' ') || (line === '' && current !== null) ? 'context'
+            : null
     if (kind === null) continue
     const body = line.slice(1)
     const line$: DiffLine = {
@@ -151,7 +180,7 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
       break
     }
     used += cost
-    current.lines.push(line$)
+    target.lines.push(line$)
     if (kind !== 'add') oldCursor += 1
     if (kind !== 'del') newCursor += 1
   }

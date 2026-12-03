@@ -52,8 +52,16 @@ describe('enrichPreview / write', () => {
     expect(detail?.hunks?.[0]?.lines.map((line) => line.kind)).toEqual(['context', 'del', 'add'])
   })
 
-  it('falls back when the file does not exist', async () => {
+  it('falls back when the reader cannot tell whether the file exists', async () => {
     expect(await enrichPreview(write('a.ts', 'a\n'), { reader: reader({}) })).toBeNull()
+  })
+
+  it('diffs a new file against empty content when the reader reports it missing', async () => {
+    const missing: PreviewReader = { read: async () => null }
+    const detail = await enrichPreview(write('docs/new.md', '# Title\nbody\n'), { reader: missing })
+    expect(detail?.hunks).toHaveLength(1)
+    expect(detail?.hunks?.[0]).toMatchObject({ path: 'docs/new.md', oldCount: 0, newCount: 2 })
+    expect(detail?.hunks?.[0]?.lines.every((line) => line.kind === 'add')).toBe(true)
   })
 
   it('falls back without a reader', async () => {

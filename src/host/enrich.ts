@@ -19,9 +19,10 @@ export interface PreviewReader {
   /**
    * @param path - path exactly as the tool supplied it.
    * @param signal - cancels the read; a cancellation is treated as "no content".
-   * @returns the file text, or `undefined` when absent, binary, or too large.
+   * @returns the file text; `null` when the file does not exist (a `write` may create it),
+   * `undefined` when it exists but cannot be read (binary, too large, failed, aborted).
    */
-  read(path: string, signal: AbortSignal): Promise<string | undefined>
+  read(path: string, signal: AbortSignal): Promise<string | null | undefined>
 }
 
 /** One tool call whose approval text should be enriched. */
@@ -125,7 +126,7 @@ async function readWithTimeout(
   path: string,
   timeoutMs: number,
   outer: AbortSignal | undefined,
-): Promise<string | undefined> {
+): Promise<string | null | undefined> {
   const controller = new AbortController()
   const timer = setTimeout(() => {
     controller.abort()
@@ -173,14 +174,17 @@ export async function enrichPreview(input: PreviewInput, deps: PreviewDeps = {})
 
   const before = await readWithTimeout(reader, path, deps.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS, input.signal)
   if (before === undefined) return null
+  // A missing target is the common "create a new file" write: diff against empty content so
+  // the card still gets a full insertion hunk instead of falling back to plain text.
+  const existing = before === null ? '' : before
 
   if (input.tool === 'write') {
     const after = typeof input.args.content === 'string' ? input.args.content : undefined
-    return after === undefined ? null : diffPreview(path, before, after, input.budget, hunkBudget)
+    return after === undefined ? null : diffPreview(path, existing, after, input.budget, hunkBudget)
   }
   if (input.tool === 'edit') {
-    const after = applyEdit(before, input.args)
-    return after === null ? null : diffPreview(path, before, after, input.budget, hunkBudget)
+    const after = applyEdit(existing, input.args)
+    return after === null ? null : diffPreview(path, existing, after, input.budget, hunkBudget)
   }
   return null
 }

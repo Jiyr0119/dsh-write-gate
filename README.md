@@ -64,9 +64,9 @@ Both surfaces are rendered from the real components with deterministic fixtures 
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
-Then turn the `write-gate` row on in **Plugins** (that only mounts it) and set `enabled: true` in that
-row's config in your profile's `cordis.patch.yml` — it starts disabled on purpose, and the plugin does
-not ship a settings form yet (tracked in [ROADMAP](ROADMAP.md) 0.6.2):
+Then turn the `write-gate` row on in **Plugins** and open its **配置 / Configure** page to switch
+`enabled` on — it starts disabled on purpose. (Compositions without the settings service still fall back
+to this row's `config` in the profile's `cordis.patch.yml`):
 
 ```yaml
 - id: write-gate
@@ -147,7 +147,7 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 
 ```bash
 pnpm install
-pnpm test        # 106 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
+pnpm test        # 113 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
 pnpm typecheck
 pnpm build       # lib/index.js (host ESM) + lib/client.js (browser bundle)
 pnpm smoke       # host: pass / ask / allowlist / traversal / disabled / headless / non-interactive /

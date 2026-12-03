@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.6.2] - 2026-12-03
+
+### 新增 Added
+
+- **行配置页**:注册 `plugins.row.config`(`@jiyr0119/dsh-write-gate#write-gate`),经平台 `configForms`
+  读写 `enabled` / `rememberApprovals` / `previewChars` / `detailChars`,写入 profile 的 Cordis patch。
+  此前插件没有任何设置入口 —— 装完后 `enabled` 只能手改 `cordis.patch.yml`,这是首次使用最大的卡点。
+
+### 修复 Fixed
+
+- **标题永远单行**:新建文件、无 `ctx.fs`、>96 KiB、`edit` 锚点不唯一等回退路径不再把多行预览塞进
+  15px、不保留换行的平台标题;新建文件的 `write` 现在按 `before = ''` 生成整段 `+` hunk。
+- **无 `@@` 的补丁也有结构**:首个 update 不带 `@@`(平台格式明确允许)、`*** Add File`、
+  `*** Delete File` 都会合成隐式 hunk,标题与详情不再退化为纯文本。
+- **标题本地化**:`displayReason` 同时给 `en` 与 `zh`(如 `写入闸门: edit a/b.ts · 1 处改动 · +7`),
+  零值(如 `-0`)不再出现;与 auto-review 合并时只扩展下游已提供的 locale。
+- **截断计数标为下限**:详情被预算截断时标题显示 `≥3 hunks` / `≥+12 -8`,不再少报。
+- **单文件补丁带路径**:`apply_patch` 只有一个文件时标题也显示文件名。
+- **配色改用平台真实 token**:`--dsw-alias-file-diff-added/deleted-marker|-gutter|-bg`、
+  `state-success|warn|error`、`label-secondary|tertiary`、`border-l3`、`bg-l2`;0.6.1 用的名字在平台上
+  不存在,颜色一直走 hex 回退,浅色主题对比度不足。
+- **审计下钻不再静默**:Host 只保留最近 40 份预览,第 41 条起展开会显示「这次调用没有捕获到预览」;
+  行首增加 `▸/▾` 与 `aria-controls`,Remote 缺失时给出明确文案。
+- **长行按 unified diff 惯例横向滚动**(`white-space: pre`),不再任意断词;`<pre>` 里嵌套 `<div>`
+  的非法结构改为 `<div>`;折叠按钮文案本地化并补 `aria-expanded`。
+
+### 文档 Docs
+
+- README(en/zh):安装后**在插件页打开该行的配置页**启用,并保留无设置服务时的 `cordis.patch.yml` 方案;
+- 截图按默认设置重拍,标题与 toaster 一致;`tools/screenshot/README.md` 同步新行为。
+
+### 测试 Tests
+
+- 113 个用例:新增隐式 hunk(无 `@@` / Add File / Delete File)、新建文件全 `+` hunk、单行标题与
+  本地化文案、截断 `≥` 标记;smoke 断言行配置页注册与「标题不含换行」。
+
 ## [0.6.1] - 2026-12-03
 
 ### 新增 Added

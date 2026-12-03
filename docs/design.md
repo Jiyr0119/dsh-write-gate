@@ -165,7 +165,7 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 
 ## 7. 验证现状
 
-- `pnpm test`:106 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
+- `pnpm test`:113 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
 - `pnpm typecheck` / `pnpm build`(23.5 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
   pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单)
 - **未做**:真机开启后的完整审批走查(需要安装并打开开关)、与 auto-review 同时启用时的顺序验证

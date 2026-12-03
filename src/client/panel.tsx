@@ -12,14 +12,14 @@ import type { AuditEntry } from '../shared'
 import { ApprovalDetail } from './approval-detail'
 import { gateFace } from './remote'
 
-/** Colour per outcome, so a rejected write stands out in the list. */
+/** Colour per outcome, from the platform's semantic tokens. */
 const OUTCOME_COLOR: Record<string, string> = {
-  'asked': '#8a8f98',
-  'allowed-once': '#2f9e44',
-  'rejected': '#e03131',
-  'cancelled': '#b8860b',
-  'unavailable': '#8a8f98',
-  'remembered': '#1c7ed6',
+  'asked': 'var(--dsw-alias-label-tertiary, #8a8f98)',
+  'allowed-once': 'var(--dsw-alias-state-success, #2f9e44)',
+  'rejected': 'var(--dsw-alias-state-error, #e03131)',
+  'cancelled': 'var(--dsw-alias-state-warn, #b8860b)',
+  'unavailable': 'var(--dsw-alias-label-tertiary, #8a8f98)',
+  'remembered': 'var(--dsw-alias-label-secondary, #1c7ed6)',
 }
 
 /** How often the open tab re-reads the trail; the Host keeps it in memory only. */
@@ -142,6 +142,7 @@ export function Panel({ sessionId, t }: PanelProps) {
                 role={expandable ? 'button' : undefined}
                 tabIndex={expandable ? 0 : undefined}
                 aria-expanded={expandable ? expanded : undefined}
+                {...(expandable ? { 'aria-controls': `audit-detail-${key}` } : {})}
                 onClick={expandable ? () => setOpen(expanded ? null : (entry.callId as string)) : undefined}
                 onKeyDown={expandable
                   ? (event) => {
@@ -163,13 +164,14 @@ export function Panel({ sessionId, t }: PanelProps) {
               >
                 <span style={{ opacity: 0.6, fontVariantNumeric: 'tabular-nums' }}>{clock(entry.at)}</span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span aria-hidden="true" style={{ opacity: expandable ? 0.7 : 0, marginRight: 4 }}>{expanded ? '▾' : '▸'}</span>
                   <span style={{ opacity: 0.75 }}>{entry.tool}</span>
                   {label === undefined ? null : <span style={{ opacity: 0.55 }}> {label}</span>}
                 </span>
                 <span style={{ color: OUTCOME_COLOR[entry.outcome] ?? 'inherit', whiteSpace: 'nowrap' }}>{t(`outcome.${entry.outcome}`)}</span>
               </div>
               {expanded && entry.callId !== undefined ? (
-                <div style={{ padding: '0 4px 8px' }}>
+                <div id={`audit-detail-${key}`} role="region" style={{ padding: '0 4px 8px' }}>
                   <ApprovalDetail callId={entry.callId} t={t} />
                 </div>
               ) : null}

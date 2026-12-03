@@ -131,8 +131,8 @@
     }
   ]
 
-  /** One-line card title, exactly as `summarize()` in `src/index.ts` builds it. */
-  function summaryFor(reason, hunks) {
+  /** One-line card titles, exactly as `summarize()` in `src/index.ts` builds them. */
+  function summaryFor(tool, path, hunks) {
     var add = 0
     var del = 0
     hunks.forEach(function (hunk) {
@@ -141,7 +141,13 @@
         else if (line.kind === 'del') del += 1
       })
     })
-    return reason + ' \u00b7 ' + hunks.length + (hunks.length === 1 ? ' hunk' : ' hunks') + ' \u00b7 +' + add + ' -' + del
+    var size = (add > 0 ? '+' + add : '') + (add > 0 && del > 0 ? ' ' : '') + (del > 0 ? '-' + del : '')
+    var target = path === null ? '' : ' ' + path
+    var files = hunks.length > 1 ? '' : ''
+    return {
+      en: 'write-gate: ' + tool + target + ' \u00b7 ' + hunks.length + (hunks.length === 1 ? ' hunk' : ' hunks') + (size === '' ? '' : ' \u00b7 ' + size),
+      zh: '\u5199\u5165\u95f8\u95e8: ' + tool + target + ' \u00b7 ' + hunks.length + ' \u5904\u6539\u52a8' + (size === '' ? '' : ' \u00b7 ' + size),
+    }
   }
 
   EDIT_HUNKS.forEach(function (hunk) { hunk.path = 'src/lib/auth.ts' })
@@ -170,9 +176,9 @@
     },
     /** Scene payloads: the card headline and the call whose detail is rendered. */
     scenes: {
-      approval: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('write-gate: edit src/lib/auth.ts', EDIT_HUNKS) },
-      overview: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('write-gate: edit src/lib/auth.ts', EDIT_HUNKS) },
-      patch: { callId: 'call-3c07a9', pending: 'apply_patch', summary: summaryFor('write-gate: apply_patch', PATCH_HUNKS) },
+      approval: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('edit', 'src/lib/auth.ts', EDIT_HUNKS) },
+      overview: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('edit', 'src/lib/auth.ts', EDIT_HUNKS) },
+      patch: { callId: 'call-3c07a9', pending: 'apply_patch', summary: summaryFor('apply_patch', 'src/lib/auth.ts', PATCH_HUNKS) },
       audit: null,
     },
   }

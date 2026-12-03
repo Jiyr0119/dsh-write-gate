@@ -296,7 +296,7 @@
     card.innerHTML =
       '<div class="approval-strip"><span class="approval-dot" aria-hidden="true"></span>' + copy.waiting + '</div>' +
       '<div class="approval-body">' +
-      '<div class="approval-headline">' + (sceneData.summary || sceneData.reason) + '</div>' +
+      '<div class="approval-headline">' + (sceneData.summary ? sceneData.summary[lang] : sceneData.reason) + '</div>' +
       (sceneData.preview ? '<pre class="approval-preview">' + sceneData.preview + '</pre>' : '') +
       '<div id="detail-host"></div>' +
       '</div>' +
