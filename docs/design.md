@@ -117,15 +117,20 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 ## 4. 浏览器半区(0.5.0)
 
 审批**决策**仍然完全由平台的 `ui-approval` 接管:插件只给 `reason` / `displayReason`,从不自己弹窗。
-浏览器半区只做两件**只读**的事:
+浏览器半区只做三件事(前两件只读,第三件写的是 profile 配置):
 
 1. **审计 tab**(`sidebar.right.pane.tab`):本会话被闸门问过什么、结果如何。数据来自 Host 的
    `writeGate.audit` Remote;宿主侧的数据就是 §3.2 已经在折叠的那条事件流,再加上「因记忆而放行」的记录。
+1.5 **行配置页**(`plugins.row.config`,0.6.2):经平台 `configForms` 读写 `enabled` / `rememberApprovals` /
+   两个预算,写入 profile 的 Cordis patch;没有设置服务的组合退回手改 patch。
 2. **审批卡片里的 diff 详情**(`conversation.approval.detail`):`ui-approval` 的 `ApprovalCard` 在有
    `callId` 时会 `renderSlot('conversation.approval.detail', { callId })`(`src/client/ApprovalCard.tsx`),
    `slots.ts` 也声明了这个 child(`kind: 'single'`,`scope: 'session'`)。详情组件拿 `callId` 调
    `writeGate.detail`,渲染**结构化 hunk**(0.6.0):旧/新行号双栏、按 `+`/`-` 着色、每个 hunk 可折叠;
-   拿不到结构时退回纯文本。
+   拿不到结构时退回纯文本。0.7.0 起按文件分组、hunk 带 `#n`,文件与 hunk 都可折叠。
+
+   (0.7.0 另加两项:**状态诊断** `writeGate.status` —— 审计 tab 顶部据此解释「为什么没弹窗」;
+   **授权撤销** `writeGate.revoke` —— 列出并逐条撤销本会话的 `(tool, path)`,撤销同时清掉闸门的检查视图。)
 
 核对过、也写进取舍的三点:
 
@@ -165,7 +170,7 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 
 ## 7. 验证现状
 
-- `pnpm test`:113 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
+- `pnpm test`:117 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
 - `pnpm typecheck` / `pnpm build`(23.5 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
   pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单)
 - **未做**:真机开启后的完整审批走查(需要安装并打开开关)、与 auto-review 同时启用时的顺序验证

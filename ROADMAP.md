@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.6.2** · 目标平台:**DSH 0.2.2-rc.5**(npm `latest`)
+> 基线:**v0.7.0** · 目标平台:**DSH 0.2.2-rc.5**(npm `latest`)
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 113 个用例 + host/client 双冒烟 |
+| 质量 | 117 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -68,7 +68,7 @@
 0.6.1 把 diff 从标题搬进详情槽位,但评审确认有 9 处"已发布却没兑现"的问题。0.6.2 只修不新增
 (唯一的新增是评审要求的行配置页,它关闭的是 U1,不属于功能扩张)。
 
-**交付状态**:F1–F9 全部修复,113 用例 + 双冒烟通过;U1 以「注册 `plugins.row.config` 配置页」解决
+**交付状态**:F1–F9 全部修复,双冒烟通过;U1 以「注册 `plugins.row.config` 配置页」解决
 (降级路径:无设置服务的组合仍用 profile patch)。U2 真机矩阵仍待执行。
 
 | # | 问题 | 证据 | 验收 |
@@ -95,9 +95,12 @@
 退出标准:用例 ≥112;typecheck / build / smoke 绿;真机矩阵写进 `docs/design.md §7`;截图按默认设置重拍;
 不改变任何判决语义。
 
-### 2.2 0.7.0 — 信任与控制 · 规模 M
+### 2.2 0.7.0 — 信任与控制 · 规模 M · ✅ v0.7.0
 
 目标:第一次使用就能成功,并且用户管得住已经给出的授权。全部是只读或内存态能力,不写工作区文件。
+
+**交付状态**:四项已交付 —— `status()` 四态诊断、会话授权可见/撤销(含闸门视图同步)、审计 JSON 导出、
+逐文件折叠与 hunk 编号。仍待:auto-review 真机组合验证与 5 人可用性测试(属 U2 真机矩阵的一部分)。
 
 - **`status()` 诊断 + 三态空态**(未启用 / 策略 `never` / 无会话 / 无 Remote):回答"为什么没弹窗";
 - **会话授权可见 / 撤销**:`SessionLedger` 的授权目前是 `WeakMap<session,…>`,要按 sessionId 索引并监听

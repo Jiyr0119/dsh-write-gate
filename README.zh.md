@@ -47,10 +47,11 @@
   不弹窗;下游已经在 ask 时保留它的理由,只把本插件的预览拼上去。
 - **会话内记住授权(可选)** — 平台只给 `allowed-once`;打开 `rememberApprovals` 后,闸门会记住「这个工具 +
   这个路径已放行」,本会话内不再重复询问。默认关闭 —— 它用「静默重复」换「少点几次」。
-- **审计 tab** — 右侧栏一个 tab,列出本会话闸门问过什么、每次怎么结束(等待决定 / 放行 / 拒绝 / 已记忆),
-  数据由插件自己的 `writeGate` Remote 提供。
-- **审批卡片里的 diff 详情** — 卡片标题仍是纯文本预览;详情槽位把同一处改动渲染成结构化 hunk:
-  旧/新行号双栏、`+` 绿 / `-` 红、每个 hunk 可折叠。
+- **审计 tab** — 右侧栏一个 tab,列出闸门问过什么、每次怎么结束(等待决定 / 放行 / 拒绝 / 已记忆);
+  每行可展开当次 diff,顶部状态行直接回答「为什么没弹窗」(未启用 / 策略 `never` / 还没有调用),
+  本会话记住的授权可以逐条撤销,整份记录可导出 JSON(数据只在内存里)。
+- **审批卡片里的 diff 详情** — 详情槽位把同一处改动渲染成结构化 hunk:按文件分组并显示 `+a -b`、
+  hunk 带编号、旧/新行号双栏;文件和 hunk 都可折叠。
 - **永不 fail-closed** — 没有审批通道、没有 agent,或审批策略不是交互式时,直接让行,而不是把工具卡死。
 
 ## 安装
@@ -90,7 +91,7 @@ dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 
 ### 看不到弹窗?
 
-闸门只在「这次调用真的能问到人」时才询问:
+打开右侧栏的 **写入闸门** tab,顶部状态行会说明原因。闸门只在「这次调用真的能问到人」时才询问:
 
 1. 插件已启用(`enabled: true`,默认是关的);
 2. 工具在 `tools` 里,且路径没有被 `allowPaths` 覆盖;
@@ -138,7 +139,7 @@ approval 席位(ctx.approval)  ──►  平台审批 UI → 允许 / 拒绝 / 
 
 ```bash
 pnpm install
-pnpm test        # 113 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
+pnpm test        # 117 个用例:策略、glob、diff、补丁解析、enrich、ledger、Config、监听器
 pnpm typecheck
 pnpm build       # lib/index.js(Host ESM)+ lib/client.js(浏览器 bundle)
 pnpm smoke       # Host:pass / ask / allowlist / 穿透路径 / disabled / headless / 非交互策略 /

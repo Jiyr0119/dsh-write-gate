@@ -119,7 +119,7 @@ for (const surface of [
 }
 if (contribution === null) throw new Error('no Remote contribution was mounted')
 const methods = contribution.descriptors.map((descriptor) => descriptor.method).sort()
-if (methods.join(',') !== 'audit,detail') throw new Error(`unexpected Remote methods: ${methods.join(',')}`)
+if (methods.join(',') !== 'audit,detail,revoke,status') throw new Error(`unexpected Remote methods: ${methods.join(',')}`)
 if (contribution.descriptors.some((descriptor) => descriptor.namespace !== 'writeGate')) {
   throw new Error('every Remote descriptor must target the writeGate namespace')
 }
@@ -158,5 +158,27 @@ const patchEntry = auditDescriptor.result.create().parse({
   entries: [{ at: 2, tool: 'apply_patch', outcome: 'asked', files: ['a.ts', 'b.ts'] }],
 })
 if (patchEntry.entries?.[0]?.files?.length !== 2) throw new Error('audit codec dropped the file list')
+
+// Status is what the tab uses to explain "why is nothing asking"; revoke drops a grant.
+const statusDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'status')
+const statusPayload = statusDescriptor.result.create().parse({
+  enabled: true,
+  tools: ['write', 'edit'],
+  allowPaths: ['docs/**'],
+  previewChars: 400,
+  detailChars: 4000,
+  rememberApprovals: true,
+  policy: 'ask',
+  canPrompt: true,
+  grants: [{ tool: 'write', path: 'a.ts' }],
+})
+if (statusPayload.canPrompt !== true || statusPayload.grants?.[0]?.path !== 'a.ts') {
+  throw new Error('status codec did not parse the diagnostic payload')
+}
+const revokeDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'revoke')
+const revokePayload = revokeDescriptor.result.create().parse({ removed: true, grants: [] })
+if (revokePayload.removed !== true || revokePayload.grants?.length !== 0) {
+  throw new Error('revoke codec did not parse the result')
+}
 
 console.log(`ok: ${expectedId}/client registers the audit tab, approval detail, row config page and writeGate Remote`)

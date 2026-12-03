@@ -55,6 +55,24 @@ const MAX_ENTRIES = 200
 /** Diffs kept for the approval-card detail slot. */
 const MAX_DETAILS = 40
 
+/** Session objects kept for grant lookups by id; the WeakMap would not be enumerable. */
+const MAX_SESSIONS = 64
+
+/** One remembered grant as the settings surface reports it. */
+export interface GrantReport {
+  /** Tool the grant covers (`write` / `edit`). */
+  readonly tool: string
+  /** Path the grant covers, exactly as the tool supplied it. */
+  readonly path: string
+}
+
+/** Split a grant key back into its tool and path. */
+function splitKey(key: string): GrantReport | undefined {
+  const at = key.indexOf('\u0000')
+  if (at <= 0) return undefined
+  return { tool: key.slice(0, at), path: key.slice(at + 1) }
+}
+
 /** Read a string field from an unknown payload. */
 function text(data: unknown, key: string): string | undefined {
   if (data === null || typeof data !== 'object') return undefined
@@ -76,6 +94,10 @@ export class SessionLedger {
   private readonly byRequest = new Map<string, PendingAsk>()
   /** Grants per session; the `WeakMap` lets a finished session be collected. */
   private readonly granted = new WeakMap<object, Set<string>>()
+  /** The same grants keyed by session id, so the settings surface can list and revoke them. */
+  private readonly grantedById = new Map<string, Set<string>>()
+  /** Session objects by id, so a revoke can also clear the gate's own view. */
+  private readonly sessionsById = new Map<string, object>()
   /** Audit trail per session id, oldest first. */
   private readonly audit = new Map<string, AuditEntry[]>()
   /** Last captured preview per call id, for the approval-card detail slot. */
@@ -147,6 +169,12 @@ export class SessionLedger {
     const owned = this.granted.get(ask.session) ?? new Set<string>()
     owned.add(ask.key)
     this.granted.set(ask.session, owned)
+    if (ask.sessionId !== undefined) {
+      const byId = this.grantedById.get(ask.sessionId) ?? new Set<string>()
+      byId.add(ask.key)
+      this.grantedById.set(ask.sessionId, byId)
+      this.rememberSession(ask.sessionId, ask.session)
+    }
     void session
   }
 
@@ -165,6 +193,56 @@ export class SessionLedger {
    */
   count(session: object): number {
     return this.granted.get(session)?.size ?? 0
+  }
+
+  /**
+   * Grants this session currently holds, for the settings surface.
+   * @param sessionId - session id as the client knows it.
+   */
+  grantsOf(sessionId: string): readonly GrantReport[] {
+    const keys = this.grantedById.get(sessionId)
+    if (keys === undefined) return []
+    const reports: GrantReport[] = []
+    for (const key of keys) {
+      const report = splitKey(key)
+      if (report !== undefined) reports.push(report)
+    }
+    return reports
+  }
+
+  /**
+   * The session object behind an id, when this ledger has seen it.
+   * @param sessionId - session id as the client knows it.
+   */
+  sessionOf(sessionId: string): object | undefined {
+    return this.sessionsById.get(sessionId)
+  }
+
+  /**
+   * Drop one grant so the next matching call asks again.
+   * @param sessionId - session id as the client knows it.
+   * @param tool - tool the grant covers.
+   * @param path - path the grant covers.
+   * @returns whether a grant was removed.
+   */
+  revoke(sessionId: string, tool: string, path: string): boolean {
+    const key = `${tool}\u0000${path}`
+    const byId = this.grantedById.get(sessionId)
+    if (byId === undefined || !byId.delete(key)) return false
+    if (byId.size === 0) this.grantedById.delete(sessionId)
+    const session = this.sessionsById.get(sessionId)
+    if (session !== undefined) this.granted.get(session)?.delete(key)
+    return true
+  }
+
+  /** Keep a bounded id → session mapping for revokes. */
+  private rememberSession(sessionId: string, session: object): void {
+    if (this.sessionsById.has(sessionId)) return
+    if (this.sessionsById.size >= MAX_SESSIONS) {
+      const oldest = this.sessionsById.keys().next().value as string | undefined
+      if (oldest !== undefined) this.sessionsById.delete(oldest)
+    }
+    this.sessionsById.set(sessionId, session)
   }
 
   /**

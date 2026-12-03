@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.7.0] - 2026-12-03
+
+### 新增 Added
+
+- **`writeGate.status` 诊断**:按会话返回 `enabled` / `tools` / `allowPaths` / 两个预算 /
+  `rememberApprovals` / 实际审批策略 / `canPrompt` / 已记住的授权。审计 tab 顶部据此直接回答
+  「为什么没弹窗」(未启用 / 策略 `never` / 还没有调用路由到会话 / 已就绪)。
+- **`writeGate.revoke` 授权撤销**:列出本会话的 `(tool, path)` 授权并逐条撤销;撤销会同时清掉闸门的
+  检查视图,同一路径的下一次调用立刻重新询问。授权此前只存在于 `WeakMap<session, …>`,现在按 sessionId
+  建索引(上限 64 个会话),测试覆盖「撤销后再问」。
+- **审计导出**:右侧栏一键导出本会话审计 JSON(时间 / 工具 / 路径 / 结果 / callId / files)。
+  审计只在内存里,导出是唯一的留存手段。
+- **逐文件折叠与 hunk 编号**:详情按文件分组,文件头显示 `+a -b`,每个 hunk 带 `#n`,文件与 hunk
+  都可折叠(`aria-expanded`)。
+
+### 变更 Changed
+
+- 审计 tab 的可展开行补 `▸/▾` 与 `aria-controls`;状态行用 `state-success / state-warn` 语义色。
+- 审计行、授权行与详情都改用平台真实 token;截图与 README 同步。
+
+### 测试 Tests
+
+- 117 个用例(新增 `status` / `revoke` 4 例);client smoke 断言 `audit,detail,revoke,status` 四个方法
+  与 status/revoke 载荷;截图按新面板重拍。
+
 ## [0.6.2] - 2026-12-03
 
 ### 新增 Added

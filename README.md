@@ -51,10 +51,13 @@ Both surfaces are rendered from the real components with deterministic fixtures 
 - **Remembers a grant for the session (opt-in)** — the platform only ever grants `allowed-once`; with
   `rememberApprovals` the gate remembers "this tool, this path, approved" for the rest of the session and stops
   asking. Off by default, because it trades prompts for silent repeats.
-- **Audit tab** — a right-sidebar tab lists what the gate asked in this session and how each ask ended
-  (asked / allowed / rejected / remembered), served by the plugin's own `writeGate` Remote.
-- **Diff detail inside the approval card** — the card already shows the preview as text; a detail slot renders
-  the same change as structured hunks: old/new line-number gutters, `+` green / `-` red, and each hunk folds.
+- **Audit tab** — a right-sidebar tab lists what the gate asked and how each ask ended
+  (asked / allowed / rejected / remembered). Each row opens the captured diff, the header says *why* nothing may
+  be asking (disabled / approval policy `never` / no call yet), the session's remembered grants can be revoked
+  one by one, and the trail exports to JSON — the Host keeps it in memory only.
+- **Diff detail inside the approval card** — a detail slot renders the change as structured hunks: per-file
+  sections with `+a -b`, numbered hunks, old/new line-number gutters, `+` green / `-` red; each file and each
+  hunk folds.
 - **Never fails closed** — without an approval channel, an agent, or an interactive approval policy, it steps
   aside instead of blocking the tool.
 
@@ -97,7 +100,7 @@ All fields are `.volatile()`: edits apply without remounting the plugin.
 
 ### Not seeing a prompt?
 
-The gate only asks when the call can actually reach a human:
+Open the **Write gate** tab in the right sidebar: its status line says why. The gate only asks when:
 
 1. the plugin is enabled (`enabled: true` — it ships off);
 2. the tool is in `tools` and its path is not covered by `allowPaths`;
@@ -147,7 +150,7 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 
 ```bash
 pnpm install
-pnpm test        # 113 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
+pnpm test        # 117 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
 pnpm typecheck
 pnpm build       # lib/index.js (host ESM) + lib/client.js (browser bundle)
 pnpm smoke       # host: pass / ask / allowlist / traversal / disabled / headless / non-interactive /

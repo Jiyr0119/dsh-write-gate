@@ -159,6 +159,25 @@
         audit: function () {
           return Promise.resolve({ ok: true, value: { entries: F.audit.entries } })
         },
+        status: function () {
+          return Promise.resolve({
+            ok: true,
+            value: {
+              enabled: true,
+              tools: ['write', 'edit', 'apply_patch'],
+              allowPaths: [],
+              previewChars: 400,
+              detailChars: 4000,
+              rememberApprovals: true,
+              policy: 'ask',
+              canPrompt: true,
+              grants: [{ tool: 'edit', path: 'src/lib/auth.ts' }],
+            },
+          })
+        },
+        revoke: function () {
+          return Promise.resolve({ ok: true, value: { removed: true, grants: [] } })
+        },
         detail: function (request) {
           var payload = F.details[request.callId]
           if (payload === undefined) {

@@ -7,7 +7,7 @@
  *
  * @module @jiyr0119/dsh-write-gate/client
  */
-import type { AuditEntry, DetailPayload, DiffHunk, DiffLine } from '../shared'
+import type { AuditEntry, DetailPayload, DiffHunk, DiffLine, GrantView, RevokePayload, StatusPayload } from '../shared'
 import { GATE_NAMESPACE, PACKAGE_NAME } from '../shared'
 
 /** One Remote failure as it crosses the wire. */
@@ -64,6 +64,8 @@ export interface RemoteLike {
 export interface GateFace {
   audit(request: { readonly sessionId: string }, signal?: AbortSignal): Promise<RemoteResultLike<{ readonly entries: readonly AuditEntry[] }>>
   detail(request: { readonly callId: string }, signal?: AbortSignal): Promise<RemoteResultLike<DetailPayload>>
+  status(request: { readonly sessionId: string }, signal?: AbortSignal): Promise<RemoteResultLike<StatusPayload>>
+  revoke(request: { readonly sessionId: string; readonly tool: string; readonly path: string }, signal?: AbortSignal): Promise<RemoteResultLike<RevokePayload>>
 }
 
 /** The outcomes the Host can report. */
@@ -136,6 +138,12 @@ function parseLine(value: unknown): DiffLine {
   }
 }
 
+/** One remembered grant off the wire. */
+function parseGrant(value: unknown): GrantView {
+  const raw = asRecord(value, 'status.grant')
+  return { tool: asString(raw.tool, 'status.grant.tool'), path: asString(raw.path, 'status.grant.path') }
+}
+
 /** One hunk off the wire. */
 function parseHunk(value: unknown): DiffHunk {
   const raw = asRecord(value, 'detail.hunk')
@@ -160,6 +168,39 @@ const DETAIL_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/detail:result`, (
     ...(raw.truncated === true ? { truncated: true } : {}),
   }
 }, 'captured preview text plus structured hunks when available.')
+
+const STATUS_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/status:result`, (value) => {
+  const raw = asRecord(value, 'status.result')
+  const policy = asString(raw.policy, 'status.result.policy')
+  return {
+    enabled: raw.enabled === true,
+    tools: Array.isArray(raw.tools) ? raw.tools.map((entry) => asString(entry, 'status.result.tools[]')) : [],
+    allowPaths: Array.isArray(raw.allowPaths) ? raw.allowPaths.map((entry) => asString(entry, 'status.result.allowPaths[]')) : [],
+    previewChars: asNumber(raw.previewChars, 'status.result.previewChars'),
+    detailChars: asNumber(raw.detailChars, 'status.result.detailChars'),
+    rememberApprovals: raw.rememberApprovals === true,
+    policy: policy === 'never' ? 'never' : 'ask',
+    canPrompt: raw.canPrompt === true,
+    grants: Array.isArray(raw.grants) ? raw.grants.map(parseGrant) : [],
+  } satisfies StatusPayload
+}, 'gate state for the "why is nothing asking" diagnostic.')
+
+const REVOKE_REQUEST = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/revoke:request`, (value) => {
+  const raw = asRecord(value, 'revoke.request')
+  return {
+    sessionId: asString(raw.sessionId, 'revoke.request.sessionId'),
+    tool: asString(raw.tool, 'revoke.request.tool'),
+    path: asString(raw.path, 'revoke.request.path'),
+  }
+}, 'grant to drop.')
+
+const REVOKE_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/revoke:result`, (value) => {
+  const raw = asRecord(value, 'revoke.result')
+  return {
+    removed: raw.removed === true,
+    grants: Array.isArray(raw.grants) ? raw.grants.map(parseGrant) : [],
+  } satisfies RevokePayload
+}, 'remaining grants after the revoke.')
 
 /** The contribution mounted once per client context. */
 export const GATE_CONTRIBUTION: GateContribution = {
@@ -186,6 +227,28 @@ export const GATE_CONTRIBUTION: GateContribution = {
       cancellation: { parameter: 'signal' },
       result: DETAIL_RESULT,
       description: 'Read the captured preview for one tool call.',
+    },
+    {
+      id: `${PACKAGE_NAME}#${GATE_NAMESPACE}/status`,
+      service: GATE_NAMESPACE,
+      namespace: GATE_NAMESPACE,
+      method: 'status',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/status:request`, (value) => ({ sessionId: asString(asRecord(value, 'status.request').sessionId, 'status.request.sessionId') })) }],
+      cancellation: { parameter: 'signal' },
+      result: STATUS_RESULT,
+      description: 'Read why the gate would or would not ask in this session.',
+    },
+    {
+      id: `${PACKAGE_NAME}#${GATE_NAMESPACE}/revoke`,
+      service: GATE_NAMESPACE,
+      namespace: GATE_NAMESPACE,
+      method: 'revoke',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: REVOKE_REQUEST }],
+      cancellation: { parameter: 'signal' },
+      result: REVOKE_RESULT,
+      description: 'Drop one remembered grant.',
     },
   ],
 }

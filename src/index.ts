@@ -19,6 +19,7 @@ import type { PreviewReader } from './host/enrich'
 import { SessionLedger, grantKey } from './host/ledger'
 import type { AuditEvent, CallMeta } from './host/ledger'
 import { WriteGateService } from './host/remote'
+import type { StatusSource } from './host/remote'
 import type { GatePlan, PreviewDetail } from './shared'
 
 /** Persisted settings. Order here is the order in the settings form. */
@@ -295,6 +296,42 @@ async function describe(
 }
 
 /**
+ * Gate state the settings surfaces read. Every call re-resolves the policy, so a live
+ * settings edit is reflected without remounting anything.
+ * @param ctx - plugin context.
+ * @param ledger - the session ledger the gate writes into.
+ * @param config - resolved settings object (may hold live getters).
+ */
+export function gateStatus(ctx: Context, ledger: SessionLedger, config: GateConfig): StatusSource {
+  return {
+    describe(sessionId) {
+      const policy = resolvePolicy(config)
+      const seam = approvalSeam(ctx)
+      const session = ledger.sessionOf(sessionId)
+      const fallback = seam?.config?.policy ?? 'ask'
+      const approval = session === undefined || seam === undefined ? fallback : approvalPolicy(seam, session)
+      return {
+        enabled: policy.enabled,
+        tools: [...policy.tools],
+        allowPaths: [...policy.allowPaths],
+        previewChars: previewBudget(policy),
+        detailChars: detailBudget(policy),
+        rememberApprovals: policy.rememberApprovals,
+        policy: approval,
+        // A prompt needs a seam, a routable session and an interactive policy; the ledger
+        // only knows a session once this gate has seen one of its calls.
+        canPrompt: seam !== undefined && session !== undefined && approval === 'ask',
+        grants: ledger.grantsOf(sessionId),
+      }
+    },
+    revoke(sessionId, tool, path) {
+      const removed = ledger.revoke(sessionId, tool, path)
+      return { removed, grants: ledger.grantsOf(sessionId) }
+    },
+  }
+}
+
+/**
  * Install the gate.
  * @param ctx - plugin context.
  * @param config - resolved settings from `Config`.
@@ -374,7 +411,7 @@ export default {
     const ledger = installGate(ctx, config)
     // The audit surface is optional: a deployment without the Typert gateway keeps the gate.
     try {
-      new WriteGateService(ctx, ledger)
+      new WriteGateService(ctx, ledger, gateStatus(ctx, ledger, config))
     } catch {
       // No Remote surface; the gate itself is unaffected.
     }

@@ -99,6 +99,60 @@ export interface PreviewDetail {
   truncated?: boolean
 }
 
+/** One remembered grant, as the settings surface reports it. */
+export interface GrantView {
+  /** Tool the grant covers. */
+  readonly tool: string
+  /** Path the grant covers, exactly as the tool supplied it. */
+  readonly path: string
+}
+
+/** Request of the `writeGate.status` Remote method. */
+export interface StatusRequest {
+  /** Session whose gate state is requested. */
+  readonly sessionId: string
+}
+
+/** Why the gate may stay silent, and what it currently remembers. */
+export interface StatusPayload {
+  /** Master switch. */
+  readonly enabled: boolean
+  /** Gated tool names. */
+  readonly tools: readonly string[]
+  /** Path globs that never ask. */
+  readonly allowPaths: readonly string[]
+  /** Plain-text fallback budget. */
+  readonly previewChars: number
+  /** Structured detail budget. */
+  readonly detailChars: number
+  /** Whether a granted call is remembered for the session. */
+  readonly rememberApprovals: boolean
+  /** Effective approval policy of that session. */
+  readonly policy: 'ask' | 'never'
+  /** Whether a prompt could actually reach a human right now. */
+  readonly canPrompt: boolean
+  /** Grants the session currently holds. */
+  readonly grants: readonly GrantView[]
+}
+
+/** Request of the `writeGate.revoke` Remote method. */
+export interface RevokeRequest {
+  /** Session the grant belongs to. */
+  readonly sessionId: string
+  /** Tool the grant covers. */
+  readonly tool: string
+  /** Path the grant covers. */
+  readonly path: string
+}
+
+/** Result of `writeGate.revoke`. */
+export interface RevokePayload {
+  /** Whether the grant existed and was removed. */
+  readonly removed: boolean
+  /** Grants the session still holds. */
+  readonly grants: readonly GrantView[]
+}
+
 /** Request of the `writeGate.detail` Remote method. */
 export interface DetailRequest {
   /** Tool call whose captured preview is requested. */

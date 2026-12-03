@@ -46,7 +46,7 @@ export interface ApprovalDetailProps {
  * One foldable hunk with line-number gutters.
  * @param props - hunk to render and the locale lookup.
  */
-function HunkView({ hunk, t }: { hunk: DiffHunk; t: (key: string) => string }) {
+function HunkView({ hunk, number, t }: { hunk: DiffHunk; number: number; t: (key: string) => string }) {
   const [open, setOpen] = useState(true)
   return (
     <div>
@@ -69,7 +69,7 @@ function HunkView({ hunk, t }: { hunk: DiffHunk; t: (key: string) => string }) {
           cursor: 'pointer',
         }}
       >
-        {open ? '▾' : '▸'} {hunk.header}
+        {open ? '▾' : '▸'} <span style={{ opacity: 0.65 }}>#{number}</span> {hunk.header}
       </button>
       {open
         ? hunk.lines.map((line, index) => (
@@ -92,6 +92,61 @@ function HunkView({ hunk, t }: { hunk: DiffHunk; t: (key: string) => string }) {
               <span style={{ color: LINE_STYLE[line.kind].marker, textAlign: 'center', userSelect: 'none' }}>{SIGN[line.kind]}</span>
               <span style={{ color: 'var(--dsw-alias-label-primary, inherit)', paddingRight: 12 }}>{line.text}</span>
             </div>
+          ))
+        : null}
+    </div>
+  )
+}
+
+/** Tally one file section so its header can show `+3 -1`. */
+function sectionCounts(hunks: readonly DiffHunk[]): { add: number; del: number } {
+  let add = 0
+  let del = 0
+  for (const hunk of hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind === 'add') add += 1
+      else if (line.kind === 'del') del += 1
+    }
+  }
+  return { add, del }
+}
+
+/**
+ * One file section: a foldable header (path + counts) and its numbered hunks.
+ * @param props - file path, hunks, first hunk number, and the locale lookup.
+ */
+function FileSection({ path, hunks, first, t }: { path: string; hunks: readonly DiffHunk[]; first: number; t: (key: string) => string }) {
+  const [open, setOpen] = useState(true)
+  const counts = sectionCounts(hunks)
+  const size = [counts.add > 0 ? `+${String(counts.add)}` : '', counts.del > 0 ? `-${String(counts.del)}` : ''].filter((part) => part !== '').join(' ')
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-label={`${path} — ${t(open ? 'detail.fold' : 'detail.unfold')}`}
+        style={{
+          display: 'flex',
+          gap: 8,
+          width: '100%',
+          textAlign: 'left',
+          border: 0,
+          background: 'transparent',
+          color: 'var(--dsw-alias-label-secondary, inherit)',
+          font: 'inherit',
+          fontSize: 12,
+          padding: '2px 0',
+          cursor: 'pointer',
+        }}
+      >
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{path}</span>
+        {size === '' ? null : <span style={{ opacity: 0.7 }}>{size}</span>}
+      </button>
+      {open
+        ? hunks.map((hunk, index) => (
+            <HunkView key={`${hunk.header}-${String(index)}`} hunk={hunk} number={first + index} t={t} />
           ))
         : null}
     </div>
@@ -183,26 +238,22 @@ export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
       {!named && detail.files !== undefined ? (
         <div style={{ color: 'var(--dsw-alias-label-secondary, inherit)', marginBottom: 4 }}>{detail.files.join(', ')}</div>
       ) : null}
-      {groups.map((group, index) => (
-        <div key={`${group.path ?? ''}-${String(index)}`}>
-          {group.path === undefined ? null : (
-            <div
-              style={{
-                margin: index === 0 ? '0 0 2px' : '8px 0 2px',
-                color: 'var(--dsw-alias-label-secondary, inherit)',
-                whiteSpace: 'pre',
-                minWidth: '100%',
-              }}
-              title={group.path}
-            >
-              {group.path}
+      {(() => {
+        let seen = 0
+        return groups.map((group, index) => {
+          const first = seen + 1
+          seen += group.hunks.length
+          return group.path === undefined ? (
+            <div key={`anonymous-${String(index)}`}>
+              {group.hunks.map((hunk, hunkIndex) => (
+                <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} number={first + hunkIndex} t={tr} />
+              ))}
             </div>
-          )}
-          {group.hunks.map((hunk, hunkIndex) => (
-            <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} t={tr} />
-          ))}
-        </div>
-      ))}
+          ) : (
+            <FileSection key={`${group.path}-${String(index)}`} path={group.path} hunks={group.hunks} first={first} t={tr} />
+          )
+        })
+      })()}
       {detail.truncated === true ? (
         <div style={{ color: 'var(--dsw-alias-state-warn, #b8860b)', marginTop: 4 }}>{tr('detail.truncated')}</div>
       ) : null}
