@@ -5,8 +5,10 @@ components** — no hand-drawn mock-ups and no edits to `src/`.
 
 The harness boots the built browser bundle (`lib/client.js`) the way DSH does: it defines
 `window.__ModuleLoader__`, resolves the platform modules (`react`, `react/jsx-runtime`)
-from the local React 18 UMD files, calls the real `apply(ctx)` against a fake Cordis
-context, and then mounts the two components `apply()` registered:
+from the installed React 19 — which ships no UMD build, so `tools/screenshot/vendor.ts`
+is bundled into `.cache/vendor.js` and publishes `window.React` / `window.ReactDOM` — then
+calls the real `apply(ctx)` against a fake Cordis context and mounts the two components
+`apply()` registered:
 
 | registered slot | mounted component |
 | --- | --- |

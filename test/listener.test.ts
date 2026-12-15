@@ -66,8 +66,8 @@ describe('installGate / policy', () => {
     expect(decision.reason).toBe('write-gate: write src/a.ts')
     // No filesystem in this mount, so the title degrades to a one-line summary and the
     // cheap preview stays in the detail payload.
-    expect(decision.displayReason?.en).toBe('write-gate: write src/a.ts · preview')
-    expect(decision.displayReason?.zh).toBe('写入闸门: write src/a.ts · 预览')
+    expect(decision.displayReason?.en).toBe('Write src/a.ts · preview only')
+    expect(decision.displayReason?.zh).toBe('写入 src/a.ts · 仅预览')
   })
 
   it('stands aside when the session policy is never, instead of failing the call closed', async () => {
@@ -116,19 +116,19 @@ describe('installGate / composition', () => {
     expect(decision.reason).toBe('auto review denied tool "write": too broad')
     expect(decision.displayReason?.en).toContain('Auto review denied.')
     // The merge appends the one-line summary, never the multi-line preview.
-    expect(decision.displayReason?.en).toContain('write-gate: write src/a.ts · preview')
+    expect(decision.displayReason?.en).toContain('Write src/a.ts · preview only')
     expect(decision.displayReason?.en).not.toContain('\n+ hello')
     // The preview is appended to every locale the downstream listener supplied; a zh card
     // must not lose this gate's text just because the merge only knew about `en`.
     expect(decision.displayReason?.zh).toContain('自动审查拒绝。')
-    expect(decision.displayReason?.zh).toContain('写入闸门: write src/a.ts · 预览')
+    expect(decision.displayReason?.zh).toContain('写入 src/a.ts · 仅预览')
   })
 
   it('accepts a plain-string displayReason from downstream', async () => {
     const downstream = () => Promise.resolve({ kind: 'ask', reason: 'r', displayReason: 'plain text' })
     const decision = await mount({ approval: { overrideOf: () => 'ask' } })(call, downstream)
     expect(decision.displayReason?.en).toContain('plain text')
-    expect(decision.displayReason?.en).toContain('write-gate: write src/a.ts · preview')
+    expect(decision.displayReason?.en).toContain('Write src/a.ts · preview only')
   })
 
   it('passes a downstream denial through untouched', async () => {
@@ -149,7 +149,7 @@ describe('installGate / composition', () => {
     const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
     const decision = await gate(call, allow)
     // The card title stays one line; the diff moves to the detail slot, keyed by call id.
-    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · 1 hunk · +1 -1')
+    expect(decision.displayReason?.en).toBe('Write a.ts · +1 −1')
     const detail = gate.ledger.detail('diff-1')
     expect(detail?.text).toContain('~ a.ts: 2 → 2 lines')
     expect(detail?.text).toContain('+X')
@@ -168,7 +168,7 @@ describe('installGate / composition', () => {
     const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
     const decision = await gate(call, allow)
     expect(decision.kind).toBe('ask')
-    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · preview')
+    expect(decision.displayReason?.en).toBe('Write a.ts · preview only')
     expect(gate.ledger.detail('fallback-1')?.text).toContain('+ content: 1 lines')
   })
 
@@ -197,7 +197,7 @@ describe('installGate / composition', () => {
     const withId = { ...patch, callId: 'patch-1' }
     const gate = mount({ approval: { overrideOf: () => 'ask' } })
     const decision = await gate(withId, allow)
-    expect(decision.displayReason?.en).toBe('write-gate: apply_patch src/a.ts · 1 hunk · +1 -1')
+    expect(decision.displayReason?.en).toBe('Patch src/a.ts · +1 −1')
     const detail = gate.ledger.detail('patch-1')
     expect(detail?.text).toContain('patch: 6 lines')
     expect(detail?.text).toContain('*** Update File: src/a.ts')
@@ -210,7 +210,7 @@ describe('installGate / one-line title', () => {
     const gate = mount({ approval: { overrideOf: () => 'ask' } })
     const decision = await gate(call, allow)
     expect(decision.displayReason?.en).not.toContain('\n')
-    expect(decision.displayReason?.en).toBe('write-gate: write src/a.ts · preview')
+    expect(decision.displayReason?.en).toBe('Write src/a.ts · preview only')
   })
 
   it('localizes the title and omits zero counters', async () => {
@@ -224,8 +224,8 @@ describe('installGate / one-line title', () => {
     }
     const gate = mount({ approval: { overrideOf: () => 'ask' }, services })
     const decision = await gate({ callId: 'zh-1', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent: { session: { id: 's-zh' } } }, allow)
-    expect(decision.displayReason?.en).toBe('write-gate: write a.ts · 1 hunk · +1 -1')
-    expect(decision.displayReason?.zh).toBe('写入闸门: write a.ts · 1 处改动 · +1 -1')
+    expect(decision.displayReason?.en).toBe('Write a.ts · +1 −1')
+    expect(decision.displayReason?.zh).toBe('写入 a.ts · +1 −1')
   })
 
   it('marks truncated counters as a floor', async () => {
@@ -262,7 +262,7 @@ describe('installGate / composition detail', () => {
     const decision = await gate(gated, downstream)
     expect(decision.reason).toBe('auto review: too broad')
     expect(decision.displayReason?.en).toContain('Auto review.')
-    expect(decision.displayReason?.en).toContain('write-gate: write a.ts · 1 hunk · +1 -1')
+    expect(decision.displayReason?.en).toContain('Write a.ts · +1 −1')
     expect(gate.ledger.detail('c-down')?.hunks).toHaveLength(1)
     expect(gate.ledger.entries('s-down')[0]?.callId).toBe('c-down')
     expect(gate.ledger.entries('s-down')[0]?.files).toEqual(['a.ts'])

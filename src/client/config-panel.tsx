@@ -71,10 +71,8 @@ export function ConfigPanel({ t, view, form }: ConfigPanelProps) {
   const [failure, setFailure] = useState<string | null>(null)
 
   if (view === 'summary') return <span>{t('config.summary')}</span>
-  if (snapshot.status === 'loading') return <p style={{ font: 'inherit', opacity: 0.7 }}>…</p>
-  if (snapshot.status === 'unavailable' || form === undefined) {
-    return <p style={{ font: 'inherit', opacity: 0.75 }}>{t('config.unavailable')}</p>
-  }
+  if (snapshot.status === 'loading') return <p className="wg-msg">…</p>
+  if (snapshot.status === 'unavailable' || form === undefined) return <p className="wg-msg">{t('config.unavailable')}</p>
 
   const disabled = !snapshot.writable
   const write = (name: string, value: unknown): void => {
@@ -88,55 +86,62 @@ export function ConfigPanel({ t, view, form }: ConfigPanelProps) {
   }
 
   const checkbox = (name: string, label: string, hint: string, value: boolean) => (
-    <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '6px 0', cursor: disabled ? 'default' : 'pointer' }}>
-      <input
-        type="checkbox"
-        checked={value}
-        disabled={disabled}
-        onChange={(event) => {
-          write(name, event.target.checked)
-        }}
-        style={{ marginTop: 3 }}
-      />
-      <span>
-        <span style={{ display: 'block' }}>{label}</span>
-        <span style={{ display: 'block', fontSize: 12, color: 'var(--dsw-alias-label-tertiary, inherit)' }}>{hint}</span>
-      </span>
-    </label>
+    <div className="wg-field">
+      <label className="wg-check">
+        <input
+          type="checkbox"
+          className="wg-check-input"
+          checked={value}
+          disabled={disabled}
+          onChange={(event) => {
+            write(name, event.target.checked)
+          }}
+        />
+        <span>
+          <span className="wg-field-title">{label}</span>
+          <span className="wg-field-hint">{hint}</span>
+        </span>
+      </label>
+    </div>
   )
 
   const number = (name: string, label: string, hint: string, value: number, min: number, max: number) => (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 0' }}>
-      <span>{label}</span>
-      <input
-        type="number"
-        defaultValue={value}
-        min={min}
-        max={max}
-        disabled={disabled}
-        onBlur={(event) => {
-          const next = Number(event.target.value)
-          if (!Number.isFinite(next) || next < min || next > max) {
-            setFailure(t('config.invalid'))
-            return
-          }
-          if (next !== value) write(name, next)
-        }}
-        style={{ width: 120, padding: '4px 6px', borderRadius: 4, border: '1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.4))', background: 'transparent', color: 'inherit' }}
-      />
-      <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary, inherit)' }}>{hint}</span>
-    </label>
+    <div className="wg-field">
+      <label>
+        <span className="wg-field-title">{label}</span>
+        <span className="wg-number-row">
+          <input
+            type="number"
+            className="wg-input"
+            defaultValue={value}
+            min={min}
+            max={max}
+            disabled={disabled}
+            onBlur={(event) => {
+              const next = Number(event.target.value)
+              if (!Number.isFinite(next) || next < min || next > max) {
+                setFailure(t('config.invalid'))
+                return
+              }
+              if (next !== value) write(name, next)
+            }}
+          />
+        </span>
+        <span className="wg-field-hint">{hint}</span>
+      </label>
+    </div>
   )
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', maxWidth: 560, fontSize: 13 }}>
+    <div className="wg-form">
+      <p className="wg-note" style={{ marginTop: 0 }}>{t('config.autosave')}</p>
       {checkbox('enabled', t('config.enabled'), t('config.enabledHint'), field(snapshot, 'enabled') === true)}
       {checkbox('rememberApprovals', t('config.remember'), t('config.rememberHint'), field(snapshot, 'rememberApprovals') === true)}
       {number('previewChars', t('config.previewChars'), t('config.previewCharsHint'), Number(field(snapshot, 'previewChars') ?? 400), 80, 4000)}
       {number('detailChars', t('config.detailChars'), t('config.detailCharsHint'), Number(field(snapshot, 'detailChars') ?? 4000), 400, 20000)}
-      <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--dsw-alias-label-tertiary, inherit)' }}>{t('config.note')}</p>
-      {disabled ? <p style={{ margin: '6px 0 0', fontSize: 12 }}>{t('config.readonly')}</p> : null}
-      {failure === null ? null : <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--dsw-alias-state-error, #e03131)' }}>{failure}</p>}
+      <p className="wg-note">{t('config.note')}</p>
+      {disabled ? <p className="wg-note">{t('config.readonly')}</p> : null}
+      {failure === null ? null : <p className="wg-msg wg-msg-bad">{failure}</p>}
     </div>
   )
 }

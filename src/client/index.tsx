@@ -15,6 +15,7 @@ import { ConfigPanel } from './config-panel'
 import { DICTS, LOCALE_IDS } from './locales'
 import { Panel } from './panel'
 import { GATE_CONTRIBUTION, setGateFace, type RemoteLike } from './remote'
+import { injectStyles } from './ui'
 import { PACKAGE_NAME } from '../shared'
 
 /** Locale namespace: unique per plugin, never a built-in id. */
@@ -187,6 +188,9 @@ function registerRemote(ctx: CtxLike): void {
 }
 
 function applyImpl(ctx: CtxLike): void {
+  // One stylesheet per page, before any surface can render unstyled.
+  injectStyles()
+
   const slots = ctx.get('slots') as SlotsLike | undefined
   if (slots === undefined) return
 

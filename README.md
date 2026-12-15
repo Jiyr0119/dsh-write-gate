@@ -21,17 +21,21 @@ the tool body runs.
 
 ![Approval card with a structured diff](assets/screenshots/en/approval.png)
 
-*The approval card: the same change as structured hunks — old/new line-number gutters, `+` green / `-` red, each hunk foldable. The one-line title above it is the platform's `displayReason`; the diff itself only enters this slot.*
+*The approval card: the same change as structured hunks — a sticky per-file header with its `+a −b`, old/new line-number gutters, `+` green / `-` red, each file and hunk foldable, both axes scrollable. The one-line headline above it is this plugin's `displayReason` (`Edit <path> · +7 −2`); the diff itself only enters this slot.*
 
 ![apply_patch approval](assets/screenshots/en/patch.png)
 
-*`apply_patch` carries no single `file_path`, so its preview is the patch itself: the touched files are listed, and every one of them has to be allowlisted before the gate stays quiet.*
+*`apply_patch` carries no single `file_path`, so its preview is the patch itself: one section per touched file, and every one of them has to be allowlisted before the gate stays quiet.*
 
 ![Audit tab](assets/screenshots/en/audit.png)
 
-*The audit tab: what the gate asked in this session and how each ask ended — asked, allowed, rejected, cancelled, or remembered for the session.*
+*The audit tab: a status line that says why nothing may be asking, the session's remembered grants, and every ask with how it ended. A row opens the same diff inline.*
 
-Both surfaces are rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`pnpm screenshots`) — the window chrome is a mock, the card body and the tab are what ships.
+![Row settings](assets/screenshots/en/config.png)
+
+*The row's settings page: the two switches and the two character budgets, written straight through the platform's `configForms` service.*
+
+Every surface is rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`pnpm screenshots`) — the window chrome is a mock, what it holds is what ships.
 
 </details>
 

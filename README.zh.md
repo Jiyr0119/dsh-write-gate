@@ -20,17 +20,21 @@
 
 ![带结构化 diff 的审批卡片](assets/screenshots/zh/approval.png)
 
-*审批卡片:同一处改动以结构化 hunk 呈现 —— 旧/新行号双栏、`+` 绿 / `-` 红、每个 hunk 可折叠。上方那一行标题是平台的 `displayReason`;diff 只进这个详情槽位。*
+*审批卡片:同一处改动以结构化 hunk 呈现 —— 文件头吸顶并带 `+a −b` 统计、旧/新行号双栏、`+` 绿 / `-` 红、文件与 hunk 都可折叠、两轴可滚。上方那一行标题是本插件的 `displayReason`(`Edit <path> · +7 −2`);diff 只进这个详情槽位。*
 
 ![apply_patch 审批](assets/screenshots/zh/patch.png)
 
-*`apply_patch` 没有单一 `file_path`,所以预览就是补丁本身:先列出涉及的文件,它们必须全部命中白名单,闸门才会安静放行。*
+*`apply_patch` 没有单一 `file_path`,所以预览就是补丁本身:每个涉及的文件一段,它们必须全部命中白名单,闸门才会安静放行。*
 
 ![审计 tab](assets/screenshots/zh/audit.png)
 
-*审计 tab:本会话闸门问过什么、每次怎么结束 —— 等待决定 / 已放行 / 已拒绝 / 已取消 / 会话内已放行。*
+*审计 tab:一行状态说明「为什么没弹窗」、本会话已记住的授权,以及每次询问与结果;点开一行就地在同一份 diff 里查看。*
 
-两个界面的内容都由真实组件 + 固定夹具渲染,[`tools/screenshot/`](tools/screenshot/) 生成(`pnpm screenshots`);窗口外壳是仿制,卡片内容与 tab 就是实际发布的那份代码。
+![行配置页](assets/screenshots/zh/config.png)
+
+*该行的设置页:两个开关与两个字符预算,直接经平台的 `configForms` 服务写入。*
+
+每一处界面的内容都由真实组件 + 固定夹具渲染,[`tools/screenshot/`](tools/screenshot/) 生成(`pnpm screenshots`);窗口外壳是仿制,里面装的就是实际发布的那份代码。
 
 </details>
 

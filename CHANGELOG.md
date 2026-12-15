@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.9.0] - 2026-12-15
+
+### 变更 Changed — 界面重做
+
+- **一套视觉系统**:三个界面统一到注入式样式表(`src/client/ui.ts`,类前缀 `wg-`)。只用平台 token;
+  4px 栅格;三种字号(13 界面 / 12 等宽 / 11 元信息);状态色只表达语义,不做装饰。此前是逐处内联样式,
+  尺寸与颜色各写各的。
+- **卡片标题改成一句话**:`Edit src/lib/auth.ts · +7 −2`(多文件 `Patch 2 files · +5 −1`;无法生成
+  diff 时 `· preview only`)。工具名按语言本地化,措辞从日志式的 `write-gate: edit … · 1 hunk · +7`
+  改成用户可读的动宾句 —— 平台卡片本身已经说明了「谁在问」。
+- **diff 重做**:文件头吸顶、目录名淡出 + 文件名加粗、每文件 `+a −b` 统计、hunk 头去掉 `#n`、
+  双行号栏 + 等宽标记列;两轴滚动(此前长行会在卡片边缘被直接裁掉,看不到行尾)。
+- **审计 tab 重做**:标题 + 图标按钮(刷新 / 导出)、状态块(结论 + 一句可操作说明)、授权区块、
+  `最近记录` 分组;行 = 时间 / 工具 / 路径 / 结果,结果按语义着色,可展开行内联同一份 diff;
+  空态给出下一步而不是一句「暂无内容」。
+- **配置页**:表单分段、字段说明与输入框对齐;写入仍由 `configForms` 做 revision 校验。
+
+### 修复 Fixed
+
+- **截图链路适配 React 19**:React 19 不再提供 UMD,harness 原来 `<script src="…/react.production.min.js">`
+  会 404。新增 `tools/screenshot/vendor.ts`,由 tsdown 打成 `.cache/vendor.js` 提供 `window.React` /
+  `window.ReactDOM`,截图重新从 `lib/client.js` 实拍。
+- harness 的断言改用新类名(`.wg-hunkhead` / `.wg-line`),折叠验证仍在;新增 `scene=config`,
+  把行配置页也纳入实拍(插件详情页外壳 + 真实表单),配置页的复选框改用自绘样式,不再依赖浏览器原生外观。
+
+### 测试 Tests
+
+- 122 个用例(新增 `test/ui.test.ts`:diffstat 文本与结果配色);host/client 冒烟、`tsc --noEmit` 通过;
+  10 张截图(中英各 5)按新界面重拍。
+
+### 未改动 Unchanged
+
+- Host 侧决策逻辑、审计记录、授权与 Remote 协议完全未动;本次只改渲染与卡片文案。
+
 ## [0.8.0] - 2026-12-15
 
 ### 变更 Changed

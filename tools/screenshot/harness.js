@@ -26,6 +26,8 @@
   var F = window.__FIXTURES
   var params = new URLSearchParams(location.search)
   var scene = params.get('scene') || 'approval'
+  /** The `config` scene draws the Plugins detail page instead of the chat shell. */
+  var SCENE_CONFIG = scene === 'config'
   var lang = params.get('lang') === 'zh' ? 'zh' : 'en'
   document.body.dataset.scene = scene
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
@@ -36,6 +38,8 @@
       sessionLog: 'Session log',
       model: 'DeepSeek',
       tabTitle: 'Write gate',
+      plugins: 'Plugins',
+      rowDesc: 'Ask before write / edit / apply_patch. File writes stay behind one approval card.',
       userMsg: 'Sessions still live 30 days and nothing validates the signature. Make it 7 days and add <code>verifySession()</code> that checks both.',
       botMsg: '<p>It signs with an HMAC but never verifies it, so a forged token is accepted. I will add <code>verifySession()</code> next to <code>sessionAge()</code>: signature first, then TTL.</p>',
       toolChip: 'Read src/lib/auth.ts',
@@ -52,6 +56,8 @@
       sessionLog: '会话日志',
       model: 'DeepSeek',
       tabTitle: '写入闸门',
+      plugins: '插件',
+      rowDesc: '在 write / edit / apply_patch 执行前询问一次,文件写入都停在一张审批卡片后面。',
       userMsg: '会话还是写死 30 天,而且签名根本没校验。改成 7 天,再加一个 <code>verifySession()</code>,签名和过期都要查。',
       botMsg: '<p>现在的实现签了 HMAC 却从不校验,伪造的 token 会被直接放行。我在 <code>sessionAge()</code> 旁边补 <code>verifySession()</code>:先验签名,再看有效期。</p>',
       toolChip: '读取 src/lib/auth.ts',
@@ -192,7 +198,54 @@
     }
   }
 
+  /** `configForms` stand-in: one ready, writable namespace with the row's current values. */
+  function makeConfigForm() {
+    var snapshot = {
+      status: 'ready',
+      value: {
+        enabled: true,
+        tools: ['write', 'edit', 'apply_patch'],
+        allowPaths: [],
+        previewChars: 400,
+        detailChars: 4000,
+        rememberApprovals: true,
+      },
+      writable: true,
+      revision: 7,
+    }
+    var listeners = []
+    return {
+      getSnapshot: function () {
+        return snapshot
+      },
+      subscribe: function (listener) {
+        listeners.push(listener)
+        return function () {}
+      },
+      set: function (name, value) {
+        var next = {}
+        Object.keys(snapshot.value).forEach(function (key) {
+          next[key] = snapshot.value[key]
+        })
+        next[name] = value
+        snapshot = {
+          status: 'ready',
+          value: next,
+          writable: true,
+          revision: snapshot.revision + 1,
+        }
+        listeners.forEach(function (listener) {
+          listener()
+        })
+        return Promise.resolve(true)
+      },
+    }
+  }
+
+  var services_configForm = null
+
   function createServices(registered) {
+    services_configForm = makeConfigForm()
     var slots = {
       inject: function (_name, callback) {
         callback()
@@ -212,6 +265,15 @@
         },
       },
       remote: makeRemote(),
+      configForms: {
+        get: function () {
+          return services_configForm
+        },
+        whileServed: function (namespaces, register) {
+          var off = register(new Set(namespaces))
+          return typeof off === 'function' ? off : function () {}
+        },
+      },
       uiSession: {
         adapter: {
           current: {
@@ -386,6 +448,16 @@
       window.ReactDOM.createRoot(detailHost).render(React.createElement(ApprovalDetail, { callId: F.scenes[scene].callId }))
     }
 
+    if (SCENE_CONFIG) {
+      var ConfigPanel = componentOf('plugins.row.config', ID + '#write-gate')
+      if (ConfigPanel === undefined) throw new Error('the row configuration page did not register')
+      document.querySelector('.shell').hidden = true
+      document.getElementById('plugin-page').hidden = false
+      window.ReactDOM.createRoot(document.getElementById('config-host')).render(
+        React.createElement(ConfigPanel, { view: 'page' }),
+      )
+    }
+
     // 3. Wait for the (deterministic) async data, then settle.
     await waitScene()
     await settle()
@@ -407,12 +479,15 @@
         return document.querySelectorAll('#panel-host li').length
       },
       hunkHeaders: function () {
-        return Array.from(document.querySelectorAll('#detail-host button[title]')).map(function (button) {
+        return Array.from(document.querySelectorAll('#detail-host .wg-hunkhead')).map(function (button) {
           return button.textContent
         })
       },
       detailLineRows: function () {
-        return document.querySelectorAll('#detail-host button[title] ~ div').length
+        return document.querySelectorAll('#detail-host .wg-line').length
+      },
+      configInputs: function () {
+        return document.querySelectorAll('#config-host input').length
       },
       detailText: function () {
         var host = document.getElementById('detail-host')
@@ -476,13 +551,13 @@
     }, 'audit rows')
     if (document.getElementById('detail-host') === null) return
     await waitUntil(function () {
-      return document.querySelectorAll('#detail-host button[title]').length >= 1
+      return document.querySelectorAll('#detail-host .wg-hunkhead').length >= 1
     }, 'diff hunks')
     var expected = F.details[F.scenes[scene].callId].hunks
     var expectedLines = expected.reduce(function (total, hunk) {
       return total + hunk.lines.length
     }, 0)
-    var actual = document.querySelectorAll('#detail-host button[title] ~ div').length
+    var actual = document.querySelectorAll('#detail-host .wg-line').length
     if (actual !== expectedLines) {
       throw new Error('detail slot rendered ' + actual + ' line rows, expected ' + expectedLines)
     }

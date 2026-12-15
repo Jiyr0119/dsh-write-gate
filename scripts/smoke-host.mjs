@@ -72,7 +72,7 @@ if (passthrough.kind !== 'allow') throw new Error('a read must pass through')
 const asked = await enabled({ name: 'write', arguments: { file_path: 'src/a.ts', content: 'x\n' }, agent }, next)
 if (asked.kind !== 'ask') throw new Error(`expected ask, got ${asked.kind}`)
 if (!asked.reason?.includes('write-gate: write')) throw new Error('reason must name the gate and tool')
-if (text(asked) !== 'write-gate: write src/a.ts · preview') throw new Error(`title must be a one-line summary, got: ${text(asked)}`)
+if (text(asked) !== 'Write src/a.ts · preview only') throw new Error(`title must be a one-line summary, got: ${text(asked)}`)
 if (text(asked).includes('\n')) throw new Error('the approval title must never contain a newline')
 
 const allowlisted = await enabled({ name: 'write', arguments: { file_path: 'docs/a.md', content: 'x' }, agent }, next)
@@ -103,7 +103,7 @@ const patched = await enabled(
   next,
 )
 if (patched.kind !== 'ask') throw new Error('apply_patch must be gated')
-if (text(patched) !== 'write-gate: apply_patch src/a.ts · 1 hunk · +1 -1') {
+if (text(patched) !== 'Patch src/a.ts · +1 −1') {
   throw new Error(`apply_patch title must stay one line, got: ${text(patched)}`)
 }
 const patchDetail = enabled.ledger.detail('smoke-patch')
@@ -124,7 +124,7 @@ const diffed = await diffGate(
   { callId: 'smoke-diff', name: 'write', arguments: { file_path: 'a.ts', content: 'a\nX\n' }, agent },
   next,
 )
-if (text(diffed) !== 'write-gate: write a.ts · 1 hunk · +1 -1') {
+if (text(diffed) !== 'Write a.ts · +1 −1') {
   throw new Error(`a readable target must keep a one-line title, got: ${text(diffed)}`)
 }
 const diffDetail = diffGate.ledger.detail('smoke-diff')

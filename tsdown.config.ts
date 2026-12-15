@@ -98,4 +98,29 @@ const client: UserConfig = {
   },
 }
 
-export default [nodeLib, client]
+/**
+ * Screenshot harness globals (dev-only, never published).
+ *
+ * React 19 has no UMD build, so the harness gets `window.React` / `window.ReactDOM` from
+ * the installed React 19 through this IIFE instead of a `<script src="…/umd/…">` tag.
+ */
+const vendor: UserConfig = {
+  name: 'screenshot-vendor',
+  entry: { vendor: 'tools/screenshot/vendor.ts' },
+  outDir: 'tools/screenshot/.cache',
+  format: ['iife'],
+  platform: 'browser',
+  target: 'es2022',
+  dts: false,
+  sourcemap: false,
+  clean: false,
+  // `react` is also a peer dependency, which tsdown would externalize; the harness needs
+  // the real code, so force these into the bundle.
+  noExternal: ['react', 'react-dom', 'scheduler'],
+  outputOptions: {
+    entryFileNames: 'vendor.js',
+    name: 'ScreenshotVendor',
+  },
+}
+
+export default [nodeLib, client, vendor]

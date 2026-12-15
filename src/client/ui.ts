@@ -1,0 +1,419 @@
+/**
+ * The browser half's visual system: one stylesheet, injected once.
+ *
+ * The client bundle is a plain CommonJS closure handed to `window.__ModuleLoader__`, and the
+ * build has no CSS pipeline, so the rules travel as a string and land in a single `<style>`
+ * element. Nothing here is scoped by a CSS module: every class is prefixed `wg-`, which is
+ * enough because no DSH surface uses that prefix.
+ *
+ * Rules of the system, so the three surfaces stay one product:
+ *
+ * - Only platform tokens carry colour. The hex fallbacks exist for compositions that predate
+ *   a token, and they are always the platform's own values.
+ * - Spacing is a 4px grid; the panel is dense on purpose (a right sidebar is 320px wide), so
+ *   the rhythm comes from hairlines and 4/6/8/12 steps rather than big padding.
+ * - Type has three sizes and two families: 13px UI, 12px mono for anything the user would
+ *   copy (paths, diffs), 11px for metadata and labels.
+ * - State colour is semantic and never decorative: green means a grant that can still be
+ *   used, red a rejection, amber something the user has to fix.
+ *
+ * @module @jiyr0119/dsh-write-gate/client/ui
+ */
+
+/** `<style>` element id; also the guard that keeps the sheet single. */
+const STYLE_ID = 'dsh-write-gate-styles'
+
+/** The whole sheet. Kept as one template so the bundle stays tree-shakeable per component. */
+export const CSS = `
+.wg-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+
+/* ---------- header ---------- */
+.wg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 8px;
+}
+.wg-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.wg-actions { display: flex; gap: 4px; flex: none; }
+.wg-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.wg-icon:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.10));
+  color: var(--dsw-alias-label-primary, inherit);
+  border-color: var(--dsw-alias-border-l2, rgba(128,128,128,0.34));
+}
+.wg-icon:active:not(:disabled) { transform: translateY(0.5px); }
+.wg-icon:disabled { opacity: 0.38; cursor: default; }
+.wg-icon:focus-visible,
+.wg-row:focus-visible,
+.wg-filehead:focus-visible,
+.wg-hunkhead:focus-visible,
+.wg-ghost:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff);
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+
+/* ---------- status ---------- */
+.wg-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 12px 12px;
+}
+.wg-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wg-status-title {
+  font-size: 12px;
+  font-weight: 550;
+  color: currentColor;
+}
+.wg-status-note {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  margin-top: 1px;
+}
+.wg-tone-ready { color: var(--dsw-alias-state-success, #2f9e44); }
+.wg-tone-warn { color: var(--dsw-alias-state-warn, #b8860b); }
+.wg-tone-off { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+
+/* ---------- section labels ---------- */
+.wg-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+}
+/* Letter-spacing is a Latin-label device; a CJK label reads loose with it. */
+.wg-label:lang(zh) { letter-spacing: 0.02em; }
+.wg-label-count {
+  font-weight: 500;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- grants ---------- */
+.wg-grants { padding-bottom: 8px; }
+.wg-grant {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+}
+.wg-grant:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.07)); }
+.wg-ghost {
+  border: 0;
+  background: transparent;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  cursor: pointer;
+}
+.wg-ghost:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.12)); color: var(--dsw-alias-label-primary, inherit); }
+
+/* ---------- trail ---------- */
+.wg-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 12px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.16));
+}
+.wg-item { border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.14)); }
+.wg-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: default;
+}
+.wg-row.is-openable { cursor: pointer; }
+.wg-row:hover,
+.wg-row.is-open { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.07)); }
+.wg-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+}
+.wg-body { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.wg-tool {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.wg-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.wg-outcome { flex: none; font-size: 11px; font-weight: 550; white-space: nowrap; }
+.wg-out-ok { color: var(--dsw-alias-state-success, #2f9e44); }
+.wg-out-bad { color: var(--dsw-alias-state-error, #e03131); }
+.wg-out-warn { color: var(--dsw-alias-state-warn, #b8860b); }
+.wg-out-idle { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-out-info { color: var(--dsw-alias-brand-primary, #4c8dff); }
+.wg-detail { padding: 0 12px 8px; }
+
+/* ---------- empty / error ---------- */
+.wg-empty {
+  margin: 4px 12px 12px;
+  padding: 14px 12px;
+  border: 1px dashed var(--dsw-alias-border-l2, rgba(128,128,128,0.32));
+  border-radius: 8px;
+  text-align: center;
+}
+.wg-empty-title { font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-secondary, inherit); }
+.wg-empty-note { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-msg { margin: 0; padding: 6px 12px 12px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-msg-bad { color: var(--dsw-alias-state-error, #e03131); }
+.wg-foot { padding: 0 12px 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+
+/* ---------- diff ---------- */
+.wg-diff {
+  margin: 6px 0 0;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, rgba(128,128,128,0.05));
+  --wg-gutter: 3.4ch;
+  overflow: auto;
+  max-height: 340px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.wg-diff:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-file + .wg-file { border-top: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22)); }
+.wg-filehead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.16));
+  background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.10));
+  font: inherit;
+  color: var(--dsw-alias-label-secondary, inherit);
+  text-align: left;
+  cursor: pointer;
+}
+.wg-filehead:hover { color: var(--dsw-alias-label-primary, inherit); }
+.wg-filepath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.wg-dir { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-name { color: var(--dsw-alias-label-primary, inherit); font-weight: 550; }
+.wg-stat { display: flex; gap: 5px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.wg-add { color: var(--dsw-alias-state-success, #2f9e44); }
+.wg-del { color: var(--dsw-alias-state-error, #e03131); }
+.wg-hunkhead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 8px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  text-align: left;
+  cursor: pointer;
+}
+.wg-hunkhead:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08)); color: var(--dsw-alias-label-secondary, inherit); }
+.wg-chev {
+  flex: none;
+  width: 9px;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  transition: transform 120ms ease;
+}
+.wg-chev.is-closed { transform: rotate(-90deg); }
+.wg-lines { min-width: max-content; }
+.wg-line {
+  display: grid;
+  grid-template-columns: var(--wg-gutter) var(--wg-gutter) 14px minmax(0, max-content);
+  white-space: pre;
+}
+.wg-line-add { background: var(--dsw-alias-file-diff-added-bg, rgba(47,158,68,0.12)); }
+.wg-line-del { background: var(--dsw-alias-file-diff-deleted-bg, rgba(224,49,49,0.12)); }
+.wg-old, .wg-new {
+  padding: 0 6px 0 4px;
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary, #8a8f98);
+}
+.wg-line-add .wg-old, .wg-line-add .wg-new { background: var(--dsw-alias-file-diff-added-gutter, rgba(47,158,68,0.10)); }
+.wg-line-del .wg-old, .wg-line-del .wg-new { background: var(--dsw-alias-file-diff-deleted-gutter, rgba(224,49,49,0.10)); }
+.wg-sign { text-align: center; user-select: none; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-line-add .wg-sign { color: var(--dsw-alias-file-diff-added-marker, #2f9e44); }
+.wg-line-del .wg-sign { color: var(--dsw-alias-file-diff-deleted-marker, #e03131); }
+.wg-text { padding-right: 14px; color: var(--dsw-alias-label-primary, inherit); }
+.wg-tag {
+  display: inline-block;
+  margin: 4px 8px 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--dsw-alias-state-warn, #b8860b);
+  border: 1px solid currentColor;
+}
+.wg-plain { padding: 6px 8px; }
+.wg-plain-line { white-space: pre; min-width: max-content; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wg-icon, .wg-chev { transition: none; }
+}
+
+/* ---------- settings ---------- */
+.wg-form { display: flex; flex-direction: column; gap: 4px; max-width: 560px; font-size: 13px; }
+.wg-field { padding: 7px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.14)); }
+.wg-field:last-of-type { border-bottom: 0; }
+.wg-check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.wg-check-input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.45));
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.wg-check-input:checked {
+  border-color: var(--dsw-alias-brand-primary, #4c8dff);
+  background-color: var(--dsw-alias-brand-primary, #4c8dff);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3l2.3 2.3 4.5-4.6' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+}
+.wg-check-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-check-input:disabled { opacity: 0.5; cursor: default; }
+.wg-field-title { display: block; font-weight: 550; }
+.wg-field-hint { display: block; margin-top: 3px; line-height: 1.5; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-number-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.wg-input {
+  width: 96px;
+  padding: 3px 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.36));
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.wg-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-input:disabled { opacity: 0.55; }
+.wg-note { margin: 8px 0 0; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+`
+
+/**
+ * Publish the sheet, once per page.
+ *
+ * Safe to call from `apply()`: a second call is a no-op, so a remount or a second plugin
+ * instance cannot stack duplicate rules.
+ */
+export function injectStyles(): void {
+  if (typeof document === 'undefined') return
+  if (document.getElementById(STYLE_ID) !== null) return
+  const style = document.createElement('style')
+  style.id = STYLE_ID
+  style.textContent = CSS
+  document.head.appendChild(style)
+}
+
+/**
+ * `+7 −2`, dropping a zero side.
+ *
+ * @param add - added line count.
+ * @param del - removed line count.
+ * @returns the text to render, or an empty string when nothing changed.
+ */
+export function diffStatText(add: number, del: number): string {
+  return [add > 0 ? `+${String(add)}` : '', del > 0 ? `\u2212${String(del)}` : ''].filter((part) => part !== '').join(' ')
+}
+
+/**
+ * The tone a decision is drawn in.
+ *
+ * @param outcome - audit outcome.
+ * @returns the class suffix used by `.wg-out-*`.
+ */
+export function outcomeTone(outcome: string): 'ok' | 'bad' | 'warn' | 'info' | 'idle' {
+  if (outcome === 'allowed-once') return 'ok'
+  if (outcome === 'remembered') return 'ok'
+  if (outcome === 'rejected') return 'bad'
+  if (outcome === 'cancelled') return 'warn'
+  return 'idle'
+}

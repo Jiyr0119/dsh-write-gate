@@ -224,46 +224,58 @@ function tally(hunks: PreviewDetail['hunks'], truncated: boolean): { hunks: numb
 
 /** `+3 -1`, dropping a zero side; `≥` marks a count cut short by the detail budget. */
 function countText(atLeast: string, add: number, del: number): string {
-  return [add > 0 ? `${atLeast}+${String(add)}` : '', del > 0 ? `${atLeast}-${String(del)}` : '']
-    .filter((part) => part !== '')
-    .join(' ')
+  const parts = [add > 0 ? `+${String(add)}` : '', del > 0 ? `\u2212${String(del)}` : ''].filter((part) => part !== '')
+  return parts.length === 0 ? '' : `${atLeast}${parts.join(' ')}`
+}
+
+/** Localized verb per gated tool; a tool this gate does not know keeps its own name. */
+const TOOL_VERBS: Readonly<Record<string, SummaryText>> = {
+  write: { en: 'Write', zh: '写入' },
+  edit: { en: 'Edit', zh: '编辑' },
+  apply_patch: { en: 'Patch', zh: '补丁' },
+}
+
+/**
+ * The verb that opens the card title.
+ * @param tool - tool name from the call.
+ */
+function verbOf(tool: string): SummaryText {
+  const known = TOOL_VERBS[tool]
+  if (known !== undefined) return known
+  return { en: tool === '' ? '' : tool.charAt(0).toUpperCase() + tool.slice(1), zh: tool }
 }
 
 /**
  * One-line card title in both shipped locales: what is about to happen and how big it is.
- * The title must never contain a newline — the platform renders it at 15px without
- * preserving them — and a truncated preview reports its counts as a floor.
+ *
+ * The title is the first thing a user reads in the approval card, so it is written as a
+ * sentence, not a log line: `Edit src/lib/auth.ts · +7 −2`. The gate's own name is not
+ * repeated there — the card already says who is asking. The title must never contain a
+ * newline (the platform renders it at 15px without preserving them), and a truncated
+ * preview reports its counts as a floor.
+ *
  * @param plan - the policy decision for this call.
  * @param detail - enriched preview; `hunks` may be empty when enrichment failed.
  */
 function summarize(plan: GatePlan, detail: PreviewDetail): SummaryText {
   const counts = tally(detail.hunks, detail.truncated === true)
   const files = plan.files ?? []
-  const single = files.length === 1 ? files[0] : plan.path
-  const target = single === undefined ? '' : ` ${single}`
+  const single = files.length > 0 ? files[0] : plan.path
+  const many = files.length > 1
+  const target = many ? `${String(files.length)} files` : single
+  const targetZh = many ? `${String(files.length)} 个文件` : single
   const atLeast = counts.truncated ? '≥' : ''
   const size = countText(atLeast, counts.add, counts.del)
+  const verb = verbOf(plan.tool)
+  const head = (word: string, name: string | undefined): string => (name === undefined || name === '' ? word : `${word} ${name}`)
 
-  const en: string[] = [`write-gate: ${plan.tool}${target}`]
-  const zh: string[] = [`写入闸门: ${plan.tool}${target}`]
-  if (files.length > 1) {
-    en.push(`${String(files.length)} files`)
-    zh.push(`${String(files.length)} 个文件`)
-  }
   if (counts.hunks === 0) {
     // Enrichment failed (no reader, unreadable target, ambiguous edit): say so instead of
     // silently showing a bare tool name, and never fall back to multi-line preview text.
-    en.push('preview')
-    zh.push('预览')
-    return { en: en.join(' · '), zh: zh.join(' · ') }
+    return { en: `${head(verb.en, target)} · preview only`, zh: `${head(verb.zh, targetZh)} · 仅预览` }
   }
-  en.push(`${atLeast}${String(counts.hunks)} hunk${counts.hunks === 1 ? '' : 's'}`)
-  zh.push(`${atLeast}${String(counts.hunks)} 处改动`)
-  if (size !== '') {
-    en.push(size)
-    zh.push(size)
-  }
-  return { en: en.join(' · '), zh: zh.join(' · ') }
+  const tail = size === '' ? '' : ` · ${size}`
+  return { en: `${head(verb.en, target)}${tail}`, zh: `${head(verb.zh, targetZh)}${tail}` }
 }
 
 /**

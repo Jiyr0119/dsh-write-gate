@@ -511,3 +511,45 @@ body[data-scene='audit'] #app {
 .tool-chip.pending .waiting {
   color: var(--dsw-alias-label-tertiary);
 }
+
+/* ---------- plugin detail page (the `config` scene) ----------
+ * The row's configuration form lives on the Plugins page, not in the chat column, so the
+ * config shot hides the shell and draws the detail page around the plugin's own form.
+ */
+[hidden] { display: none !important; }
+.plugin-page {
+  padding: 22px 32px 40px;
+  max-width: 880px;
+  font-family: var(--dsh-font);
+}
+.pp-crumb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.pp-crumb b { color: var(--dsw-alias-label-secondary); font-weight: 550; }
+.pp-sep { opacity: 0.45; }
+.pp-title {
+  margin: 12px 0 4px;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--dsw-alias-label-primary);
+}
+.pp-meta {
+  font-family: var(--ds-font-family-code);
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.pp-desc {
+  margin: 12px 0 20px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--dsw-alias-label-secondary);
+}
+.pp-body {
+  padding-top: 18px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}

@@ -35,6 +35,7 @@ const SCENES = [
   { scene: 'approval', file: 'approval.png', target: '.approval-card' },
   { scene: 'patch', file: 'patch.png', target: '.approval-card' },
   { scene: 'audit', file: 'audit.png', target: '#rightbar' },
+  { scene: 'config', file: 'config.png', target: '#plugin-page' },
 ]
 
 const sleep = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
@@ -64,20 +65,20 @@ async function waitForHarness(page) {
  * @param page - harness page.
  */
 async function exerciseHunks(page) {
-  const header = page.locator('#detail-host button[title]').first()
+  const header = page.locator('#detail-host .wg-hunkhead').first()
   await header.waitFor({ state: 'visible', timeout: 10000 })
-  const before = await page.locator('#detail-host button[title] ~ div').count()
+  const before = await page.locator('#detail-host .wg-line').count()
   if (before === 0) throw new Error('the detail slot rendered no diff lines')
 
   await header.click()
   await page.waitForFunction(
-    (expected) => document.querySelectorAll('#detail-host button[title] ~ div').length < expected,
+    (expected) => document.querySelectorAll('#detail-host .wg-line').length < expected,
     before,
     { timeout: 5000 },
   )
   await header.click()
   await page.waitForFunction(
-    (expected) => document.querySelectorAll('#detail-host button[title] ~ div').length === expected,
+    (expected) => document.querySelectorAll('#detail-host .wg-line').length === expected,
     before,
     { timeout: 5000 },
   )
@@ -102,10 +103,17 @@ async function captureScene(browser, origin, lang, config) {
     const info = await page.evaluate(() => ({
       auditRows: window.__harness.auditRows(),
       hunkHeaders: window.__harness.hunkHeaders(),
+      configInputs: window.__harness.configInputs(),
     }))
-    if (info.auditRows !== 8) throw new Error(`audit tab shows ${info.auditRows} rows, expected 8`)
 
-    const hasCard = config.scene !== 'audit'
+    if (config.scene === 'config') {
+      // The row's settings page: two switches and two budgets, all live components.
+      if (info.configInputs !== 4) throw new Error(`config page rendered ${info.configInputs} inputs, expected 4`)
+    } else if (info.auditRows !== 8) {
+      throw new Error(`audit tab shows ${info.auditRows} rows, expected 8`)
+    }
+
+    const hasCard = config.scene !== 'audit' && config.scene !== 'config'
     if (hasCard) {
       if (info.hunkHeaders.length === 0) throw new Error('the approval card renders no hunk headers')
       await exerciseHunks(page)

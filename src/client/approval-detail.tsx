@@ -1,38 +1,25 @@
 /**
- * The approval-card detail slot: renders the captured diff.
+ * The approval-card detail slot: the captured change, rendered as a real diff.
  *
- * Structured hunks arrive over the `writeGate.detail` Remote, so the card shows gutters with
- * old/new line numbers, one section per file, and each hunk can be folded. Older Hosts only
- * send the flat text, which is rendered unchanged.
+ * Structured hunks arrive over the `writeGate.detail` Remote, so the card shows two gutter
+ * columns (old / new line numbers), one sticky header per file, a diffstat, and each file
+ * and hunk folds. The frame scrolls on both axes: code must never be clipped at the card
+ * edge, which is what a `white-space: pre` line without `overflow` does.
  *
- * Colours come from the platform's own diff tokens (`--dsw-alias-file-diff-*`), with the
- * hex values kept only as a fallback for shells that predate them.
+ * Older Hosts only send flat text; that falls back to the same frame with plain lines.
  *
  * @module @jiyr0119/dsh-write-gate/client/approval-detail
  */
 import { useEffect, useState } from 'react'
 import type { DiffHunk, DiffLine, PreviewDetail } from '../shared'
 import { gateFace } from './remote'
-
-/** Background, marker and gutter per line kind. */
-const LINE_STYLE: Record<DiffLine['kind'], { background: string; marker: string; gutter: string }> = {
-  'context': { background: 'transparent', marker: 'var(--dsw-alias-label-tertiary, #8a8f98)', gutter: 'transparent' },
-  'add': {
-    background: 'var(--dsw-alias-file-diff-added-bg, rgba(47,158,68,0.12))',
-    marker: 'var(--dsw-alias-file-diff-added-marker, #2f9e44)',
-    gutter: 'var(--dsw-alias-file-diff-added-gutter, rgba(47,158,68,0.10))',
-  },
-  'del': {
-    background: 'var(--dsw-alias-file-diff-deleted-bg, rgba(224,49,49,0.12))',
-    marker: 'var(--dsw-alias-file-diff-deleted-marker, #e03131)',
-    gutter: 'var(--dsw-alias-file-diff-deleted-gutter, rgba(224,49,49,0.10))',
-  },
-}
+import { diffStatText } from './ui'
 
 /** Prefix glyph per line kind. */
-const SIGN: Record<DiffLine['kind'], string> = { 'context': ' ', 'add': '+', 'del': '-' }
+const SIGN: Record<DiffLine['kind'], string> = { context: ' ', add: '+', del: '-' }
 
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
+/** Line class per kind. */
+const LINE_CLASS: Record<DiffLine['kind'], string> = { context: 'wg-line-ctx', add: 'wg-line-add', del: 'wg-line-del' }
 
 /** Props handed in by the approval card. */
 export interface ApprovalDetailProps {
@@ -43,62 +30,45 @@ export interface ApprovalDetailProps {
 }
 
 /**
- * One foldable hunk with line-number gutters.
+ * One foldable hunk: a muted header band and its numbered lines.
  * @param props - hunk to render and the locale lookup.
  */
-function HunkView({ hunk, number, t }: { hunk: DiffHunk; number: number; t: (key: string) => string }) {
+function HunkView({ hunk, t }: { hunk: DiffHunk; t: (key: string) => string }) {
   const [open, setOpen] = useState(true)
   return (
     <div>
       <button
         type="button"
+        className="wg-hunkhead"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={`${hunk.header} — ${t(open ? 'detail.fold' : 'detail.unfold')}`}
         title={t(open ? 'detail.fold' : 'detail.unfold')}
-        style={{
-          display: 'block',
-          width: '100%',
-          textAlign: 'left',
-          border: 0,
-          background: 'var(--dsw-alias-interactive-bg-hover, rgba(28,126,214,0.10))',
-          color: 'var(--dsw-alias-label-secondary, #1c7ed6)',
-          font: 'inherit',
-          fontSize: 12,
-          padding: '1px 4px',
-          cursor: 'pointer',
-        }}
       >
-        {open ? '▾' : '▸'} <span style={{ opacity: 0.65 }}>#{number}</span> {hunk.header}
+        <span className={`wg-chev${open ? '' : ' is-closed'}`} aria-hidden="true">
+          ▾
+        </span>
+        <span>{hunk.header}</span>
       </button>
-      {open
-        ? hunk.lines.map((line, index) => (
-            <div
-              key={index}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '3.5em 3.5em 1.2em max-content',
-                minWidth: '100%',
-                whiteSpace: 'pre',
-                background: LINE_STYLE[line.kind].background,
-              }}
-            >
-              <span style={{ color: LINE_STYLE[line.kind].marker, background: LINE_STYLE[line.kind].gutter, textAlign: 'right', paddingRight: 6, fontVariantNumeric: 'tabular-nums', userSelect: 'none', opacity: 0.85 }}>
-                {line.oldLine ?? ''}
+      {open ? (
+        <div className="wg-lines">
+          {hunk.lines.map((line, index) => (
+            <div key={index} className={`wg-line ${LINE_CLASS[line.kind]}`}>
+              <span className="wg-old">{line.oldLine ?? ''}</span>
+              <span className="wg-new">{line.newLine ?? ''}</span>
+              <span className="wg-sign" aria-hidden="true">
+                {SIGN[line.kind]}
               </span>
-              <span style={{ color: LINE_STYLE[line.kind].marker, background: LINE_STYLE[line.kind].gutter, textAlign: 'right', paddingRight: 6, fontVariantNumeric: 'tabular-nums', userSelect: 'none', opacity: 0.85 }}>
-                {line.newLine ?? ''}
-              </span>
-              <span style={{ color: LINE_STYLE[line.kind].marker, textAlign: 'center', userSelect: 'none' }}>{SIGN[line.kind]}</span>
-              <span style={{ color: 'var(--dsw-alias-label-primary, inherit)', paddingRight: 12 }}>{line.text}</span>
+              <span className="wg-text">{line.text}</span>
             </div>
-          ))
-        : null}
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
 
-/** Tally one file section so its header can show `+3 -1`. */
+/** Tally one file section so its header can show `+3 −1`. */
 function sectionCounts(hunks: readonly DiffHunk[]): { add: number; del: number } {
   let add = 0
   let del = 0
@@ -112,42 +82,45 @@ function sectionCounts(hunks: readonly DiffHunk[]): { add: number; del: number }
 }
 
 /**
- * One file section: a foldable header (path + counts) and its numbered hunks.
- * @param props - file path, hunks, first hunk number, and the locale lookup.
+ * Split a path so the directory can recede and the file name stays legible.
+ * @param path - repository-relative path.
+ * @returns directory prefix (with its trailing slash) and the file name.
  */
-function FileSection({ path, hunks, first, t }: { path: string; hunks: readonly DiffHunk[]; first: number; t: (key: string) => string }) {
+function splitPath(path: string): { dir: string; name: string } {
+  const at = path.lastIndexOf('/')
+  return at < 0 ? { dir: '', name: path } : { dir: path.slice(0, at + 1), name: path.slice(at + 1) }
+}
+
+/**
+ * One file: a sticky header carrying the path and its diffstat, then its hunks.
+ * @param props - file path, hunks, and the locale lookup.
+ */
+function FileSection({ path, hunks, t }: { path: string; hunks: readonly DiffHunk[]; t: (key: string) => string }) {
   const [open, setOpen] = useState(true)
   const counts = sectionCounts(hunks)
-  const size = [counts.add > 0 ? `+${String(counts.add)}` : '', counts.del > 0 ? `-${String(counts.del)}` : ''].filter((part) => part !== '').join(' ')
+  const stat = diffStatText(counts.add, counts.del)
+  const { dir, name } = splitPath(path)
   return (
-    <div>
+    <div className="wg-file">
       <button
         type="button"
+        className="wg-filehead"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-label={`${path} — ${t(open ? 'detail.fold' : 'detail.unfold')}`}
-        style={{
-          display: 'flex',
-          gap: 8,
-          width: '100%',
-          textAlign: 'left',
-          border: 0,
-          background: 'transparent',
-          color: 'var(--dsw-alias-label-secondary, inherit)',
-          font: 'inherit',
-          fontSize: 12,
-          padding: '2px 0',
-          cursor: 'pointer',
-        }}
+        title={path}
       >
-        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{path}</span>
-        {size === '' ? null : <span style={{ opacity: 0.7 }}>{size}</span>}
+        <span className={`wg-chev${open ? '' : ' is-closed'}`} aria-hidden="true">
+          ▾
+        </span>
+        <span className="wg-filepath">
+          {dir === '' ? null : <span className="wg-dir">{dir}</span>}
+          <span className="wg-name">{name}</span>
+        </span>
+        {stat === '' ? null : <span className="wg-stat">{stat}</span>}
       </button>
       {open
-        ? hunks.map((hunk, index) => (
-            <HunkView key={`${hunk.header}-${String(index)}`} hunk={hunk} number={first + index} t={t} />
-          ))
+        ? hunks.map((hunk, index) => <HunkView key={`${hunk.header}-${String(index)}`} hunk={hunk} t={t} />)
         : null}
     </div>
   )
@@ -193,70 +166,48 @@ export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
     }
   }, [callId])
 
-  if (gateFace() === null) {
-    return <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--dsw-alias-label-tertiary, #8a8f98)' }}>{tr('detail.noRemote')}</p>
-  }
-  if (failed) {
-    return <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--dsw-alias-state-error, #e03131)' }}>{tr('detail.failed')}</p>
-  }
+  if (gateFace() === null) return <p className="wg-msg">{tr('detail.noRemote')}</p>
+  if (failed) return <p className="wg-msg wg-msg-bad">{tr('detail.failed')}</p>
   if (detail === null) return null
   // The Host keeps only the most recent previews; an evicted call must say so instead of
   // rendering nothing at all.
   if (detail.text === '' && (detail.hunks?.length ?? 0) === 0) {
-    return <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--dsw-alias-label-tertiary, #8a8f98)' }}>{tr('tab.noDetail')}</p>
+    return <p className="wg-msg">{tr('tab.noDetail')}</p>
   }
 
   const hunks = detail.hunks ?? []
-  const framed = {
-    margin: '6px 0 0',
-    padding: '6px 8px',
-    maxHeight: 320,
-    overflow: 'auto',
-    fontSize: 12,
-    lineHeight: 1.45,
-    fontFamily: MONO,
-    background: 'var(--dsw-alias-bg-l2, rgba(128,128,128,0.08))',
-    borderRadius: 6,
-  }
 
   if (hunks.length === 0) {
     // Flat fallback: an older Host, a "no change" note, or a budget that cut every hunk.
     return (
-      <div style={framed} tabIndex={0} role="region" aria-label={tr('detail.title')}>
-        {detail.text.split('\n').slice(0, 40).map((line, index) => (
-          <div key={index} style={{ whiteSpace: 'pre' }}>{line === '' ? ' ' : line}</div>
-        ))}
+      <div className="wg-diff" tabIndex={0} role="region" aria-label={tr('detail.title')}>
+        <div className="wg-plain">
+          {detail.text.split('\n').slice(0, 40).map((line, index) => (
+            <div key={index} className="wg-plain-line">
+              {line === '' ? ' ' : line}
+            </div>
+          ))}
+        </div>
       </div>
     )
   }
 
   const groups = byFile(hunks)
-  const named = groups.some((group) => group.path !== undefined)
 
   return (
-    <div style={framed} tabIndex={0} role="region" aria-label={tr('detail.title')}>
-      {!named && detail.files !== undefined ? (
-        <div style={{ color: 'var(--dsw-alias-label-secondary, inherit)', marginBottom: 4 }}>{detail.files.join(', ')}</div>
-      ) : null}
-      {(() => {
-        let seen = 0
-        return groups.map((group, index) => {
-          const first = seen + 1
-          seen += group.hunks.length
-          return group.path === undefined ? (
-            <div key={`anonymous-${String(index)}`}>
-              {group.hunks.map((hunk, hunkIndex) => (
-                <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} number={first + hunkIndex} t={tr} />
-              ))}
-            </div>
-          ) : (
-            <FileSection key={`${group.path}-${String(index)}`} path={group.path} hunks={group.hunks} first={first} t={tr} />
-          )
-        })
-      })()}
-      {detail.truncated === true ? (
-        <div style={{ color: 'var(--dsw-alias-state-warn, #b8860b)', marginTop: 4 }}>{tr('detail.truncated')}</div>
-      ) : null}
+    <div className="wg-diff" tabIndex={0} role="region" aria-label={tr('detail.title')}>
+      {groups.map((group, index) =>
+        group.path === undefined ? (
+          <div key={`anonymous-${String(index)}`} className="wg-file">
+            {group.hunks.map((hunk, hunkIndex) => (
+              <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} t={tr} />
+            ))}
+          </div>
+        ) : (
+          <FileSection key={`${group.path}-${String(index)}`} path={group.path} hunks={group.hunks} t={tr} />
+        ),
+      )}
+      {detail.truncated === true ? <span className="wg-tag">{tr('detail.truncatedShort')}</span> : null}
     </div>
   )
 }

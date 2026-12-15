@@ -2,9 +2,10 @@
  * The audit tab: what the gate asked in this session, how each ask ended, and why nothing
  * may be asking at all.
  *
- * The list refreshes itself while visible, an entry with a captured preview opens that diff
- * in place, and remembered grants can be revoked from here. Everything is in-memory on the
- * Host, so the JSON export is the only durable copy.
+ * Layout is a fixed header (title, refresh, export), a one-line status, the session's
+ * remembered grants, and the trail itself — newest first, each row expandable to the same
+ * diff the approval card showed. Everything is in-memory on the Host, so the JSON export is
+ * the only durable copy.
  *
  * @module @jiyr0119/dsh-write-gate/client/panel
  */
@@ -12,16 +13,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AuditEntry, StatusPayload } from '../shared'
 import { ApprovalDetail } from './approval-detail'
 import { gateFace } from './remote'
-
-/** Colour per outcome, from the platform's semantic tokens. */
-const OUTCOME_COLOR: Record<string, string> = {
-  'asked': 'var(--dsw-alias-label-tertiary, #8a8f98)',
-  'allowed-once': 'var(--dsw-alias-state-success, #2f9e44)',
-  'rejected': 'var(--dsw-alias-state-error, #e03131)',
-  'cancelled': 'var(--dsw-alias-state-warn, #b8860b)',
-  'unavailable': 'var(--dsw-alias-label-tertiary, #8a8f98)',
-  'remembered': 'var(--dsw-alias-label-secondary, #1c7ed6)',
-}
+import { outcomeTone } from './ui'
 
 /** How often the open tab re-reads the trail; the Host keeps it in memory only. */
 const REFRESH_MS = 2000
@@ -44,17 +36,45 @@ export interface PanelProps {
   t: (key: string) => string
 }
 
+/** Title, explanation and tone of the status block. */
+interface StatusLine {
+  readonly tone: 'ready' | 'warn' | 'off'
+  readonly title: string
+  readonly note: string
+}
+
 /**
  * One-line answer to "why is nothing asking?", derived from the Host's own resolution.
  * @param status - gate state for the session.
  * @param t - locale lookup.
  */
-function statusLine(status: StatusPayload | null, t: (key: string) => string): { text: string; tone: string } {
-  if (status === null) return { text: t('status.unknown'), tone: 'var(--dsw-alias-label-tertiary, #8a8f98)' }
-  if (!status.enabled) return { text: t('status.disabled'), tone: 'var(--dsw-alias-state-warn, #b8860b)' }
-  if (status.policy === 'never') return { text: t('status.never'), tone: 'var(--dsw-alias-state-warn, #b8860b)' }
-  if (!status.canPrompt) return { text: t('status.idle'), tone: 'var(--dsw-alias-label-tertiary, #8a8f98)' }
-  return { text: t('status.ready'), tone: 'var(--dsw-alias-state-success, #2f9e44)' }
+function statusLine(status: StatusPayload | null, t: (key: string) => string): StatusLine {
+  if (status === null) return { tone: 'off', title: t('status.unknownTitle'), note: '' }
+  if (!status.enabled) return { tone: 'off', title: t('status.disabledTitle'), note: t('status.disabledNote') }
+  if (status.policy === 'never') return { tone: 'warn', title: t('status.neverTitle'), note: t('status.neverNote') }
+  if (!status.canPrompt) return { tone: 'off', title: t('status.idleTitle'), note: t('status.idleNote') }
+  return { tone: 'ready', title: t('status.readyTitle'), note: t('status.readyNote') }
+}
+
+/** Refresh icon. */
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13 8a5 5 0 1 1-1.6-3.7" />
+      <path d="M13 2.6V5.4h-2.8" />
+    </svg>
+  )
+}
+
+/** Download icon. */
+function DownloadIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.5v7.2" />
+      <path d="M5.2 7.1 8 9.9l2.8-2.8" />
+      <path d="M3 12.5h10" />
+    </svg>
+  )
 }
 
 /**
@@ -137,143 +157,133 @@ export function Panel({ sessionId, t }: PanelProps) {
     link.href = url
     link.download = `write-gate-audit-${String(sessionId ?? 'session').slice(0, 8)}.json`
     link.click()
-    setTimeout(() => { URL.revokeObjectURL(url) }, 1000)
+    setTimeout(() => {
+      URL.revokeObjectURL(url)
+    }, 1000)
   }
 
   const line = statusLine(status, t)
   const grants = status?.grants ?? []
-
-  const header = (
-    <div style={{ padding: '8px 12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <strong style={{ fontSize: 13 }}>{t('tab.title')}</strong>
-        <span style={{ display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            onClick={exportTrail}
-            disabled={entries === null || entries.length === 0}
-            style={{ fontSize: 12, padding: '2px 8px', borderRadius: 6, border: '1px solid currentColor', background: 'transparent', color: 'inherit', cursor: 'pointer', opacity: entries === null || entries.length === 0 ? 0.5 : 1 }}
-          >
-            {t('tab.export')}
-          </button>
-          <button
-            type="button"
-            onClick={load}
-            style={{ fontSize: 12, padding: '2px 8px', borderRadius: 6, border: '1px solid currentColor', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
-          >
-            {t('tab.refresh')}
-          </button>
-        </span>
-      </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, fontSize: 12, color: line.tone }}>
-        <span aria-hidden="true">●</span>
-        <span>{line.text}</span>
-      </div>
-    </div>
-  )
-
-  const grantBlock = grants.length === 0 ? null : (
-    <div style={{ padding: '0 12px 6px', fontSize: 12 }}>
-      <div style={{ opacity: 0.7, marginBottom: 2 }}>{t('tab.grants').replace('{n}', String(grants.length))}</div>
-      {grants.map((grant) => (
-        <div key={`${grant.tool}\u0000${grant.path}`} style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '2px 0' }}>
-          <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            <span style={{ opacity: 0.75 }}>{grant.tool}</span> {grant.path}
-          </span>
-          <button
-            type="button"
-            onClick={() => { revoke(grant) }}
-            style={{ fontSize: 12, padding: '1px 6px', borderRadius: 6, border: '1px solid currentColor', background: 'transparent', color: 'inherit', cursor: 'pointer' }}
-          >
-            {t('tab.revoke')}
-          </button>
-        </div>
-      ))}
-    </div>
-  )
-
-  if (error !== null) {
-    return (
-      <div>
-        {header}
-        <p style={{ padding: '0 12px 12px', fontSize: 12, opacity: 0.75 }}>{error}</p>
-      </div>
-    )
-  }
-  if (entries === null) {
-    return (
-      <div>
-        {header}
-        <p style={{ padding: '0 12px 12px', fontSize: 12, opacity: 0.6 }}>…</p>
-      </div>
-    )
-  }
-  if (entries.length === 0) {
-    return (
-      <div>
-        {header}
-        {grantBlock}
-        <p style={{ padding: '0 12px 12px', fontSize: 12, opacity: 0.6 }}>{t('tab.empty')}</p>
-      </div>
-    )
-  }
+  const empty = entries !== null && entries.length === 0
+  const newestFirst = entries === null ? [] : [...entries].reverse()
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%' }}>
-      {header}
-      {grantBlock}
-      {entries.length >= ENTRY_CAP ? (
-        <p style={{ margin: 0, padding: '0 12px 6px', fontSize: 11, opacity: 0.6 }}>{t('tab.cap')}</p>
+    <div className="wg-panel">
+      <header className="wg-head">
+        <h2 className="wg-title">{t('tab.title')}</h2>
+        <div className="wg-actions">
+          <button type="button" className="wg-icon" onClick={load} title={t('tab.refresh')} aria-label={t('tab.refresh')}>
+            <RefreshIcon />
+          </button>
+          <button
+            type="button"
+            className="wg-icon"
+            onClick={exportTrail}
+            disabled={entries === null || entries.length === 0}
+            title={t('tab.export')}
+            aria-label={t('tab.export')}
+          >
+            <DownloadIcon />
+          </button>
+        </div>
+      </header>
+
+      <div className={`wg-status wg-tone-${line.tone}`} role="status">
+        <span className="wg-dot" aria-hidden="true" />
+        <div>
+          <div className="wg-status-title">{line.title}</div>
+          {line.note === '' ? null : <div className="wg-status-note">{line.note}</div>}
+        </div>
+      </div>
+
+      {grants.length === 0 ? null : (
+        <div className="wg-grants">
+          <div className="wg-label">
+            <span>{t('tab.grants')}</span>
+            <span className="wg-label-count">{grants.length}</span>
+          </div>
+          {grants.map((grant) => (
+            <div key={`${grant.tool}\u0000${grant.path}`} className="wg-grant">
+              <span className="wg-tool">{grant.tool}</span>
+              <span className="wg-path" title={grant.path}>
+                {grant.path}
+              </span>
+              <button type="button" className="wg-ghost" onClick={() => { revoke(grant) }}>
+                {t('tab.revoke')}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {error !== null ? <p className="wg-msg wg-msg-bad">{error}</p> : null}
+
+      {entries === null && error === null ? <p className="wg-msg">…</p> : null}
+
+      {empty && error === null ? (
+        <div className="wg-empty">
+          <div className="wg-empty-title">{t('tab.emptyTitle')}</div>
+          <div className="wg-empty-note">{t('tab.emptyNote')}</div>
+        </div>
       ) : null}
-      <ul style={{ listStyle: 'none', margin: 0, padding: '0 8px 12px', overflow: 'auto', fontSize: 12 }}>
-        {[...entries].reverse().map((entry, index) => {
-          const key = `${String(entry.at)}-${entry.callId ?? String(index)}`
-          const expandable = entry.callId !== undefined && entry.callId !== ''
-          const expanded = expandable && open === entry.callId
-          const label = entry.files === undefined || entry.files.length === 0 ? entry.path : entry.files.join(', ')
-          return (
-            <li key={key} style={{ borderBottom: '1px solid var(--dsw-alias-border-l3, rgba(128,128,128,0.15))' }}>
-              <div
-                role={expandable ? 'button' : undefined}
-                tabIndex={expandable ? 0 : undefined}
-                aria-expanded={expandable ? expanded : undefined}
-                {...(expandable ? { 'aria-controls': `audit-detail-${key}` } : {})}
-                onClick={expandable ? () => setOpen(expanded ? null : (entry.callId as string)) : undefined}
-                onKeyDown={expandable
-                  ? (event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
+
+      {newestFirst.length === 0 ? null : (
+        <>
+          <div className="wg-label">
+            <span>{t('tab.activity')}</span>
+            <span className="wg-label-count">{entries?.length ?? 0}</span>
+          </div>
+          <ul className="wg-list">
+            {newestFirst.map((entry, index) => {
+              const key = `${String(entry.at)}-${entry.callId ?? String(index)}`
+              const expandable = entry.callId !== undefined && entry.callId !== ''
+              const expanded = expandable && open === entry.callId
+              const label = entry.files === undefined || entry.files.length === 0 ? entry.path : entry.files.join(', ')
+              const body = (
+                <>
+                  <span className="wg-time">{clock(entry.at)}</span>
+                  <span className="wg-body">
+                    <span className="wg-tool">{entry.tool}</span>
+                    {label === undefined ? null : (
+                      <span className="wg-path" title={label}>
+                        {label}
+                      </span>
+                    )}
+                  </span>
+                  <span className={`wg-outcome wg-out-${outcomeTone(entry.outcome)}`}>{t(`outcome.${entry.outcome}`)}</span>
+                </>
+              )
+              return (
+                <li key={key} className="wg-item">
+                  {expandable ? (
+                    <button
+                      type="button"
+                      className={`wg-row is-openable${expanded ? ' is-open' : ''}`}
+                      aria-expanded={expanded}
+                      aria-controls={`wg-detail-${key}`}
+                      title={t(expanded ? 'tab.collapse' : 'tab.expand')}
+                      onClick={() => {
                         setOpen(expanded ? null : (entry.callId as string))
-                      }
-                    }
-                  : undefined}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '58px 1fr auto',
-                  gap: 8,
-                  alignItems: 'baseline',
-                  padding: '4px 4px',
-                  cursor: expandable ? 'pointer' : 'default',
-                }}
-                title={expandable ? t(expanded ? 'tab.collapse' : 'tab.expand') : undefined}
-              >
-                <span style={{ opacity: 0.6, fontVariantNumeric: 'tabular-nums' }}>{clock(entry.at)}</span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  <span aria-hidden="true" style={{ opacity: expandable ? 0.7 : 0, marginRight: 4 }}>{expanded ? '▾' : '▸'}</span>
-                  <span style={{ opacity: 0.75 }}>{entry.tool}</span>
-                  {label === undefined ? null : <span style={{ opacity: 0.55 }}> {label}</span>}
-                </span>
-                <span style={{ color: OUTCOME_COLOR[entry.outcome] ?? 'inherit', whiteSpace: 'nowrap' }}>{t(`outcome.${entry.outcome}`)}</span>
-              </div>
-              {expanded && entry.callId !== undefined ? (
-                <div id={`audit-detail-${key}`} role="region" style={{ padding: '0 4px 8px' }}>
-                  <ApprovalDetail callId={entry.callId} t={t} />
-                </div>
-              ) : null}
-            </li>
-          )
-        })}
-      </ul>
+                      }}
+                    >
+                      {body}
+                    </button>
+                  ) : (
+                    <div className="wg-row">{body}</div>
+                  )}
+                  {expanded && entry.callId !== undefined ? (
+                    <div className="wg-detail" id={`wg-detail-${key}`} role="region">
+                      <ApprovalDetail callId={entry.callId} t={t} />
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+
+      {entries !== null && entries.length >= ENTRY_CAP ? <div className="wg-foot">{t('tab.cap')}</div> : null}
     </div>
   )
 }

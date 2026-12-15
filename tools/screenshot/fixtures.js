@@ -4,8 +4,8 @@
  * The preview texts and hunks are not hand-written: they are the verbatim output of
  * `host/enrich.ts` for the `edit` / `apply_patch` calls below, computed with
  * `detailChars: 900` so a whole hunk fits in one shot. The card title is the one-line
- * summary the Host now sends (`write-gate: edit <path> · N hunks · +a -b`); the diff
- * itself only renders inside `conversation.approval.detail`.
+ * summary the Host now sends (`Edit <path> · +a −b`, or `Patch N files · …`); the
+ * diff itself only renders inside `conversation.approval.detail`.
  *
  * Times are fixed instants; the capture runs with `timezoneId: 'Asia/Shanghai'`, so the
  * audit tab always prints the same clock.
@@ -128,11 +128,31 @@
           "newLine": 2
         }
       ]
+    },
+    {
+      "header": "@@ -0,0 +1,4 @@",
+      "path": "docs/adr/0007-session-ttl.md",
+      "oldStart": 0,
+      "oldCount": 0,
+      "newStart": 1,
+      "newCount": 4,
+      "lines": [
+        { "kind": "add", "text": "# ADR 0007 \u2014 session TTL", "newLine": 1 },
+        { "kind": "add", "text": "", "newLine": 2 },
+        { "kind": "add", "text": "Session tokens are valid for **7 days**, down from 30.", "newLine": 3 },
+        { "kind": "add", "text": "Extension happens on refresh, never on read.", "newLine": 4 }
+      ]
     }
   ]
 
-  /** One-line card titles, exactly as `summarize()` in `src/index.ts` builds them. */
-  function summaryFor(tool, path, hunks) {
+  /**
+   * One-line card titles, exactly as `summarize()` in `src/index.ts` builds them:
+   * `<Verb> <target> · +a −b`, or `· preview only` when no hunk could be built.
+   * `fileCount > 1` names the files instead of one path, like the Host does for a patch.
+   */
+  function summaryFor(tool, path, hunks, fileCount) {
+    var verbs = { write: ['Write', '\u5199\u5165'], edit: ['Edit', '\u7f16\u8f91'], apply_patch: ['Patch', '\u8865\u4e01'] }
+    var verb = verbs[tool] || [tool, tool]
     var add = 0
     var del = 0
     hunks.forEach(function (hunk) {
@@ -141,17 +161,19 @@
         else if (line.kind === 'del') del += 1
       })
     })
-    var size = (add > 0 ? '+' + add : '') + (add > 0 && del > 0 ? ' ' : '') + (del > 0 ? '-' + del : '')
-    var target = path === null ? '' : ' ' + path
-    var files = hunks.length > 1 ? '' : ''
+    var stat = (add > 0 ? '+' + add : '') + (add > 0 && del > 0 ? ' ' : '') + (del > 0 ? '\u2212' + del : '')
+    var many = fileCount !== undefined && fileCount > 1
+    var target = many ? fileCount + ' files' : path
+    var targetZh = many ? fileCount + ' \u4e2a\u6587\u4ef6' : path
+    var tail = stat === '' ? '' : ' \u00b7 ' + stat
     return {
-      en: 'write-gate: ' + tool + target + ' \u00b7 ' + hunks.length + (hunks.length === 1 ? ' hunk' : ' hunks') + (size === '' ? '' : ' \u00b7 ' + size),
-      zh: '\u5199\u5165\u95f8\u95e8: ' + tool + target + ' \u00b7 ' + hunks.length + ' \u5904\u6539\u52a8' + (size === '' ? '' : ' \u00b7 ' + size),
+      en: verb[0] + ' ' + target + tail,
+      zh: verb[1] + ' ' + targetZh + tail,
     }
   }
 
   EDIT_HUNKS.forEach(function (hunk) { hunk.path = 'src/lib/auth.ts' })
-  PATCH_HUNKS.forEach(function (hunk) { hunk.path = 'src/lib/auth.ts' })
+  PATCH_HUNKS.forEach(function (hunk) { if (hunk.path === undefined) hunk.path = 'src/lib/auth.ts' })
 
   window.__FIXTURES = {
     sessionId: 'a41f9c2e-5d3b-4a17-9f0c-2b6e8d5a1c73',
@@ -178,8 +200,9 @@
     scenes: {
       approval: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('edit', 'src/lib/auth.ts', EDIT_HUNKS) },
       overview: { callId: 'call-8f21c4', pending: 'edit src/lib/auth.ts', summary: summaryFor('edit', 'src/lib/auth.ts', EDIT_HUNKS) },
-      patch: { callId: 'call-3c07a9', pending: 'apply_patch', summary: summaryFor('apply_patch', 'src/lib/auth.ts', PATCH_HUNKS) },
+      patch: { callId: 'call-3c07a9', pending: 'apply_patch', summary: summaryFor('apply_patch', 'src/lib/auth.ts', PATCH_HUNKS, 2) },
       audit: null,
+      config: null,
     },
   }
 })()

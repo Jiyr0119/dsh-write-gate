@@ -79,10 +79,27 @@
           <div id="panel-host" class="rb-body"></div>
         </aside>
       </main>
+
+      <!-- The `config` scene replaces the shell with the Plugins detail page the row's
+           configuration slot actually lives on; `#config-host` holds the real component. -->
+      <section id="plugin-page" class="plugin-page" hidden>
+        <div class="pp-crumb">
+          <span data-i18n="plugins">Plugins</span>
+          <span class="pp-sep">/</span>
+          <span>dsh-write-gate</span>
+          <span class="pp-sep">/</span>
+          <b>write-gate</b>
+        </div>
+        <h1 class="pp-title">write-gate</h1>
+        <div class="pp-meta">@jiyr0119/dsh-write-gate · 0.9.0</div>
+        <p class="pp-desc" data-i18n="rowDesc"></p>
+        <div class="pp-body" id="config-host"></div>
+      </section>
     </div>
 
-    <script src="/node_modules/react/umd/react.production.min.js"></script>
-    <script src="/node_modules/react-dom/umd/react-dom.production.min.js"></script>
+    <!-- React 19 ships no UMD build: `vendor.js` is the installed React/ReactDOM as globals
+         (built by `tsdown` with the rest of the package). -->
+    <script src="./.cache/vendor.js"></script>
     <script src="./fixtures.js"></script>
     <script src="./harness.js"></script>
   </body>
