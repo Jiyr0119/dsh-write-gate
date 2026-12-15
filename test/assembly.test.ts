@@ -40,7 +40,9 @@ describe('assembly identity', () => {
       engines?: { dsh?: string }
       scripts?: Record<string, string>
     }
-    expect(manifest.engines?.dsh).toMatch(/^>=.*<0\.3\.0-0$/u)
+    // One caret range per supported DSH line: it accepts every 0.3.x prerelease
+    // (0.3.0-rc.1, 0.3.0-rc.3, …) and 0.3.x, and rejects 0.4.0.
+    expect(manifest.engines?.dsh).toMatch(/^\^0\.3\.0(?:-[0-9A-Za-z.-]+)?$/u)
     expect(manifest.scripts?.build).toContain('tsdown')
     expect(manifest.scripts?.smoke).toContain('smoke-host')
   })

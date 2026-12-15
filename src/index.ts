@@ -405,9 +405,12 @@ export default {
   /**
    * @param ctx - the plugin's Cordis context.
    * @param config - resolved settings.
-   * @returns the ledger the gate writes into (the loader ignores it; smoke checks read it).
+   * @returns nothing. A plugin body's return value is collected as an effect, and Cordis
+   *   4.2 rejects anything that is not a disposer with `TypeError: Invalid effect`, which
+   *   aborts activation — DSH 0.3.0 reports exactly that. Tests and the host smoke drive
+   *   the exported {@link installGate} instead, so the ledger never has to leave `apply`.
    */
-  apply(ctx: Context, config: GateConfig): SessionLedger {
+  apply(ctx: Context, config: GateConfig): void {
     const ledger = installGate(ctx, config)
     // The audit surface is optional: a deployment without the Typert gateway keeps the gate.
     try {
@@ -415,6 +418,5 @@ export default {
     } catch {
       // No Remote surface; the gate itself is unaffected.
     }
-    return ledger
   },
 }

@@ -60,6 +60,9 @@
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
+> 需要 **DSH 0.3.0-rc.1 或更高的 0.3 线版本**(`engines.dsh: ^0.3.0-rc.1`,同时接受 0.3.0-rc.2 /
+> 0.3.0-rc.3 与 0.3.x)。DSH 0.2.x 会在版本检查处拒绝本版本 —— 那边请留在 0.7.0。
+
 然后在**插件**页启用 `write-gate` 这一行,再打开它的**配置**页把 `enabled` 打开 —— 它默认是关的。
 (没有设置服务的组合仍可退回 profile 的 `cordis.patch.yml`,直接改这一行的 `config`):
 

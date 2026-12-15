@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.8.0] - 2026-12-15
+
+### 变更 Changed
+
+- **适配 DSH 0.3.0**:`engines.dsh` 由 `>=0.2.2-rc.5 <0.3.0-0` 改为 `^0.3.0-rc.1`。旧范围把 0.3.0 整条线
+  挡在外面,平台会以 `incompatible-version` 拒绝加载;新的 caret 区间接受 `0.3.0-rc.1` 及其后的 0.3.x
+  预发布(含 rc.2/rc.3)与正式版,同时仍然拒绝 `0.4.0`。**0.2.x 的 DSH 不再加载本插件**。
+- **开发依赖对齐运行时**:`@deepseek-ai/cordis` `~4.2.0`、`@deepseek-ai/dsh-typert-protocol` `^0.3.0-rc.1`、
+  `@deepseek-ai/schemastery` `^3.20.0` —— 与 0.3.0 安装树里的副本一致,避免两套 Typert 标识与两套 schema。
+- **客户端跑在 React 19**:`react`/`react-dom` 与 peer 依赖改为 `^19.3.1`,`@types/react` 改 `~19.3`;
+  客户端 bundle 依旧只 `require` 平台模块表里的 react / react-dom,不内联任何 React 副本。
+
+### 修复 Fixed
+
+- **插件入口不再返回 ledger**:0.3.0 的 Cordis 把插件 `apply()` 的返回值当作 effect 收集,不是 disposer
+  的对象会直接抛 `TypeError: Invalid effect`,整条 row 激活失败。真机日志是
+  `write-gate (@jiyr0119/dsh-write-gate): TypeError: Invalid effect` —— 只改 `engines.dsh` 能过版本检查,
+  但插件随后立刻挂掉。`apply()` 现在返回 `void`,测试与 host 冒烟改走导出的 `installGate()`,
+  冒烟里新增一条「`apply()` 必须无返回值」的断言防回归。
+
+### 已核对 Verified
+
+按 `docs/upgrade-guide` 的 v0.2.2-rc.5 → v0.3.0-alpha.1 逐条比对,下列接缝在 0.3.0-rc.1 上未变,
+因此 0.8.0 没有行为改动:
+
+- Host:`tools/pre-execute` 仍是 waterfall,`ToolExecution` 仍带 `callId/name/arguments/agent/signal`;
+  `ask` 决策仍接受 `reason` 与本地化 `displayReason`;`ctx.on(..., { prepend: true })` 仍有效。
+- Host 审计:`approval/asked`(`id`/`callId`)、`approval/decided`(`id`/`outcome`)载荷不变;
+  `ctx.approval.overrideOf(session)` 与 `config.policy` 仍在,闸门折叠策略的方式继续成立。
+- Host 预览:`ctx.fs.resolve/stat/readText` 与 `ctx.workingDirectory.ensure` 签名不变,`FsInfo` 仍是
+  `{ version, type, size? }`。
+- Client:`sidebarRightTabs.register`(`id/kind/priority/title/guide`,另加可选的 `patterns/canOpen`)、
+  `sidebar.right.pane.tab` 与 `.title`、`conversation.approval.detail`、`plugins.row.config` + `configForms`、
+  `ctx.remote.$mount(contribution)` 的贡献物形状、客户端包 `window.__ModuleLoader__.load({ id, factory })` 格式
+  全部照旧。
+- Client 主题:审计 tab 与详情用的 `--dsw-alias-label-tertiary`、`-state-*`、`-file-diff-*`、`-border-l3`
+  在 0.3.0 的产品包里仍在使用,颜色不会退回硬编码兜底。
+
+### 测试 Tests
+
+- 117 个用例、`tsc --noEmit`、host/client 冒烟在 0.3.0 的依赖集下全绿;
+  `test/assembly.test.ts` 改为断言新的引擎区间形状。
+
 ## [0.7.0] - 2026-12-03
 
 ### 新增 Added

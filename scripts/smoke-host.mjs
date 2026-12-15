@@ -11,15 +11,18 @@ import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
 const manifest = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
-const plugin = (await import(pathToFileURL(resolve(root, 'lib/index.js')).href)).default
+const module_ = await import(pathToFileURL(resolve(root, 'lib/index.js')).href)
+const plugin = module_.default
+const installGate = module_.installGate
 
 if (typeof plugin?.apply !== 'function') throw new Error('lib/index.js does not export a plugin with apply()')
+if (typeof installGate !== 'function') throw new Error('lib/index.js does not export installGate()')
 
 const next = async () => ({ kind: 'allow' })
 const agent = { session: { id: 'stub' } }
 
-function mount(config, policy = 'ask', services = {}) {
-  let listener = null
+/** Stub Cordis context: only `get`, `on` and `effect` are touched by the gate. */
+function stubContext(policy = 'ask', services = {}) {
   const handlers = new Map()
   const ctx = {
     get: (name) =>
@@ -30,22 +33,34 @@ function mount(config, policy = 'ask', services = {}) {
       const list = handlers.get(event) ?? []
       list.push(fn)
       handlers.set(event, list)
-      if (event === 'tools/pre-execute') listener = fn
       return () => {
         handlers.delete(event)
-        if (event === 'tools/pre-execute') listener = null
       }
     },
     effect: (fn) => {
       fn()
     },
   }
-  const ledger = plugin.apply(ctx, config)
-  if (listener === null) throw new Error('apply() did not register a tools/pre-execute listener')
+  return { ctx, handlers }
+}
+
+function mount(config, policy = 'ask', services = {}) {
+  const { ctx, handlers } = stubContext(policy, services)
+  const ledger = installGate(ctx, config)
+  const [listener] = handlers.get('tools/pre-execute') ?? []
+  if (listener === undefined) throw new Error('installGate() did not register a tools/pre-execute listener')
   const emit = (event, ...args) => {
     for (const fn of handlers.get(event) ?? []) fn(...args)
   }
   return Object.assign(listener, { emit, ledger })
+}
+
+// Cordis collects a plugin body's return value as an effect. A returned object that is not
+// a disposer aborts activation with `TypeError: Invalid effect` (DSH 0.3.0 reports exactly
+// that), so the entry point must return nothing.
+const activation = plugin.apply(stubContext().ctx, { enabled: true })
+if (activation !== undefined) {
+  throw new Error(`apply() must return nothing, returned ${typeof activation}`)
 }
 
 const text = (decision) => (typeof decision.displayReason === 'string' ? decision.displayReason : decision.displayReason?.en ?? '')

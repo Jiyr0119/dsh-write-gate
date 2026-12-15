@@ -1,12 +1,12 @@
 {
   "name": "@jiyr0119/dsh-write-gate",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "DeepSeek Harness 写入前审阅闸门:在 write/edit/apply_patch 真正执行前,用平台审批席位把改动摘要交给用户放行或拒绝 | Pre-write review gate for DSH: asks for approval on write/edit/apply_patch before the tool body runs, with path allowlists and a bounded preview.",
   "license": "MIT",
   "type": "module",
   "main": "lib/index.js",
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0-0",
+    "dsh": "^0.3.0-rc.1",
     "node": ">=22"
   },
   "exports": {
@@ -62,23 +62,23 @@
     "clean": "rm -rf lib"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.19.0"
+    "@deepseek-ai/schemastery": "^3.20.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.2-rc.5",
+    "@deepseek-ai/cordis": "~4.2.0",
+    "@deepseek-ai/dsh-typert-protocol": "^0.3.0-rc.1",
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.32",
+    "@types/react": "~19.3",
     "playwright": "^1.65.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.22.14",
     "typescript": "^5.6.0",
     "vitest": "^4.1.11"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "react": "^18.2.0"
+    "@deepseek-ai/cordis": "~4.2.0",
+    "react": "^19.3.1"
   },
   "publishConfig": {
     "access": "public"

@@ -67,6 +67,10 @@ Both surfaces are rendered from the real components with deterministic fixtures 
 dsh plugin --profile web add -w @jiyr0119/dsh-write-gate
 ```
 
+> Requires **DSH 0.3.0-rc.1 or newer in the 0.3 line** (`engines.dsh: ^0.3.0-rc.1`, which also admits
+> 0.3.0-rc.2 / 0.3.0-rc.3 and 0.3.x). On DSH 0.2.x the platform refuses this release by version check —
+> stay on 0.7.0 there.
+
 Then turn the `write-gate` row on in **Plugins** and open its **配置 / Configure** page to switch
 `enabled` on — it starts disabled on purpose. (Compositions without the settings service still fall back
 to this row's `config` in the profile's `cordis.patch.yml`):
