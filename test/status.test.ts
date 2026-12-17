@@ -18,10 +18,22 @@ function granted(): SessionLedger {
   return ledger
 }
 
-/** Stub context exposing only the approval seam. */
-function context(policy?: 'ask' | 'never'): Context {
+/** Stub context exposing only the approval seam; `mode` selects absent/throwing variants. */
+function context(policy?: 'ask' | 'never', mode: 'ok' | 'missing' | 'throwing' = 'ok'): Context {
   return {
-    get: (name: string) => (name === 'approval' ? { overrideOf: () => policy, config: { policy } } : undefined),
+    get: (name: string) => {
+      if (name !== 'approval') return undefined
+      if (mode === 'missing') return undefined
+      if (mode === 'throwing') {
+        return {
+          config: { policy: 'ask' },
+          overrideOf: () => {
+            throw new Error('approval service unavailable')
+          },
+        }
+      }
+      return { overrideOf: () => policy, config: { policy } }
+    },
   } as unknown as Context
 }
 
@@ -32,6 +44,8 @@ describe('gateStatus', () => {
     expect(status.enabled).toBe(true)
     expect(status.policy).toBe('ask')
     expect(status.canPrompt).toBe(true)
+    expect(status.degraded).toBe(false)
+    expect(status.degradedReason).toBeUndefined()
     expect(status.grants).toEqual([{ tool: 'write', path: 'a.ts' }])
     expect(status.previewChars).toBe(400)
     expect(status.detailChars).toBe(4000)
@@ -41,6 +55,8 @@ describe('gateStatus', () => {
     const status = gateStatus(context('never'), granted(), { enabled: true }).describe('s1')
     expect(status.policy).toBe('never')
     expect(status.canPrompt).toBe(false)
+    expect(status.degraded).toBe(true)
+    expect(status.degradedReason).toBe('policy-never')
   })
 
   it('reports disabled and unknown sessions without inventing a prompt', () => {
@@ -48,7 +64,23 @@ describe('gateStatus', () => {
     const disabled = gateStatus(context('ask'), ledger, { enabled: false }).describe('nobody')
     expect(disabled.enabled).toBe(false)
     expect(disabled.canPrompt).toBe(false)
+    // A session the gate has not seen yet is not degraded: a later write may still prompt.
+    expect(disabled.degraded).toBe(false)
     expect(disabled.grants).toEqual([])
+  })
+
+  it('marks a profile with no approval service as degraded', () => {
+    const status = gateStatus(context('ask', 'missing'), granted(), { enabled: true }).describe('s1')
+    expect(status.canPrompt).toBe(false)
+    expect(status.degraded).toBe(true)
+    expect(status.degradedReason).toBe('no-approval-seat')
+  })
+
+  it('marks an unreadable policy as degraded and fail-closed', () => {
+    const status = gateStatus(context('ask', 'throwing'), granted(), { enabled: true }).describe('s1')
+    expect(status.canPrompt).toBe(false)
+    expect(status.degraded).toBe(true)
+    expect(status.degradedReason).toBe('policy-error')
   })
 
   it('drops a grant on revoke and reports what is left', () => {

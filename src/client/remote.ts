@@ -7,7 +7,7 @@
  *
  * @module @jiyr0119/dsh-write-gate/client
  */
-import type { AuditEntry, DetailPayload, DiffHunk, DiffLine, GrantView, RevokePayload, StatusPayload } from '../shared'
+import type { AuditEntry, DegradedReason, DetailPayload, DiffHunk, DiffLine, GrantView, RevokePayload, StatusPayload } from '../shared'
 import { GATE_NAMESPACE, PACKAGE_NAME } from '../shared'
 
 /** One Remote failure as it crosses the wire. */
@@ -69,7 +69,10 @@ export interface GateFace {
 }
 
 /** The outcomes the Host can report. */
-const OUTCOMES = new Set(['asked', 'allowed-once', 'rejected', 'cancelled', 'unavailable', 'remembered'])
+const OUTCOMES = new Set(['asked', 'allowed-once', 'allowed-degraded', 'rejected', 'cancelled', 'unavailable', 'remembered'])
+
+/** The degraded reasons the Host can report. */
+const DEGRADED_REASONS = new Set<DegradedReason>(['no-approval-seat', 'no-agent', 'policy-never', 'policy-error'])
 
 /** Assert a plain object. */
 function asRecord(value: unknown, field: string): Record<string, unknown> {
@@ -95,6 +98,7 @@ function parseEntry(value: unknown): AuditEntry {
     outcome: OUTCOMES.has(outcome) ? (outcome as AuditEntry['outcome']) : 'asked',
     ...(raw.callId === undefined ? {} : { callId: asString(raw.callId, 'audit.entry.callId') }),
     ...(Array.isArray(raw.files) ? { files: raw.files.map((entry) => asString(entry, 'audit.entry.files[]')) } : {}),
+    ...(raw.reason === undefined ? {} : { reason: asString(raw.reason, 'audit.entry.reason') }),
   }
 }
 
@@ -172,6 +176,7 @@ const DETAIL_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/detail:result`, (
 const STATUS_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/status:result`, (value) => {
   const raw = asRecord(value, 'status.result')
   const policy = asString(raw.policy, 'status.result.policy')
+  const degradedReason = raw.degradedReason === undefined ? undefined : asString(raw.degradedReason, 'status.result.degradedReason')
   return {
     enabled: raw.enabled === true,
     tools: Array.isArray(raw.tools) ? raw.tools.map((entry) => asString(entry, 'status.result.tools[]')) : [],
@@ -182,6 +187,10 @@ const STATUS_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/status:result`, (
     policy: policy === 'never' ? 'never' : 'ask',
     canPrompt: raw.canPrompt === true,
     grants: Array.isArray(raw.grants) ? raw.grants.map(parseGrant) : [],
+    degraded: raw.degraded === true,
+    ...(degradedReason !== undefined && DEGRADED_REASONS.has(degradedReason as DegradedReason)
+      ? { degradedReason: degradedReason as DegradedReason }
+      : {}),
   } satisfies StatusPayload
 }, 'gate state for the "why is nothing asking" diagnostic.')
 

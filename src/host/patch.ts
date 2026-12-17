@@ -10,11 +10,64 @@
  */
 import type { DiffHunk, DiffLine } from '../shared'
 
-/** One `*** Update File: path` style header; `Move to` names the destination. */
-const HEADER = /^\*\*\* (?:Update File|Add File|Delete File|Move to):[ \t]*(.+?)[ \t]*$/u
+/**
+ * Header prefixes exactly as the platform's batch parser spells them, including the space
+ * after the colon (`@deepseek-ai/dsh-fs-patch`, `parsePatch`).
+ */
+const HEADER_PREFIXES = [
+  ['*** Update File: ', 'update'],
+  ['*** Add File: ', 'add'],
+  ['*** Delete File: ', 'delete'],
+  ['*** Move to: ', 'move'],
+] as const
 
 /** Patch framing lines that carry no information for a reviewer. */
 const FRAMING = new Set(['*** Begin Patch', '*** End Patch', '*** End of File'])
+
+/** Result of one header scan over a whole patch. */
+interface PatchScan {
+  /** Lines without their terminators, CRLF normalized like the platform does. */
+  readonly lines: readonly string[]
+  /** Path named by each header line, keyed by line index. */
+  readonly headers: ReadonlyMap<number, string>
+}
+
+/**
+ * Find the file headers in a patch with the platform parser's whitespace rules.
+ *
+ * The platform trims both ends of a header only while the previous operation is an
+ * add/delete (or the patch just began); inside an update hunk it trims the end only, so an
+ * indented line there is hunk content and not a header. Mirroring that split matters in both
+ * directions: missing an indented header the platform accepts would let a patch write a path
+ * the allowlist never checked, while treating hunk content as a header would invent files.
+ * An unrecognized header yields no path at all, which `planGate` treats as "always ask".
+ * @param text - the `apply_patch` input.
+ */
+function scanPatch(text: string): PatchScan {
+  const lines = text.split(/\r?\n/u)
+  const headers = new Map<number, string>()
+  let inUpdate = false
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    if (line.trim() === '*** End Patch') {
+      inUpdate = false
+      continue
+    }
+    // Header position rules: update bodies keep their leading whitespace, everything else
+    // is trimmed on both ends before the prefix is checked.
+    const candidate = inUpdate ? line.trimEnd() : line.trim()
+    for (const [prefix, kind] of HEADER_PREFIXES) {
+      if (!candidate.startsWith(prefix)) continue
+      const path = candidate.slice(prefix.length)
+      if (path === '') break
+      headers.set(index, path)
+      if (kind === 'update') inUpdate = true
+      else if (kind === 'add' || kind === 'delete') inUpdate = false
+      break
+    }
+  }
+  return { lines, headers }
+}
 
 /**
  * The patch text inside `apply_patch` arguments. The platform's field is `input`; `patch`
@@ -34,12 +87,9 @@ export function patchText(args: Readonly<Record<string, unknown>>): string | und
  * @returns moved/updated/added/deleted paths; empty when the patch has no headers.
  */
 export function parsePatchPaths(text: string): string[] {
+  const { headers } = scanPatch(text)
   const paths: string[] = []
-  for (const line of text.split('\n')) {
-    const match = HEADER.exec(line)
-    const path = match?.[1]
-    if (path !== undefined && path !== '' && !paths.includes(path)) paths.push(path)
-  }
+  for (const path of headers.values()) if (!paths.includes(path)) paths.push(path)
   return paths
 }
 
@@ -80,6 +130,7 @@ export interface PatchStructure {
  * @returns files, bounded hunks, and the truncation flag.
  */
 export function parsePatchStructure(text: string, budget: number): PatchStructure {
+  const { lines, headers } = scanPatch(text)
   const files = parsePatchPaths(text)
   const hunks: PatchHunk[] = []
   let file = files[0] ?? ''
@@ -122,12 +173,11 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
     }
   }
 
-  for (const line of text.split('\n')) {
-    const fileHeader = HEADER.exec(line)
-    if (fileHeader !== null) {
+  for (const [index, line] of lines.entries()) {
+    const fileHeader = headers.get(index)
+    if (fileHeader !== undefined) {
       close()
-      const name = fileHeader[1]
-      if (name !== undefined && name !== '') file = name
+      file = fileHeader
       oldCursor = 1
       newCursor = 1
       // The platform accepts an added file, a deleted file and a first update that carry no
@@ -195,7 +245,7 @@ export function parsePatchStructure(text: string, budget: number): PatchStructur
  * @returns preview text within the budget.
  */
 export function renderPatchPreview(text: string, budget: number): string {
-  const lines = text.split('\n').filter((line) => line !== '')
+  const lines = text.split(/\r?\n/u).filter((line) => line !== '')
   const paths = parsePatchPaths(text)
   const header = `patch: ${String(lines.length)} lines, ${String(paths.length)} file${paths.length === 1 ? '' : 's'}`
   const files = fileList(paths)

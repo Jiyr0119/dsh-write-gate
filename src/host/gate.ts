@@ -8,7 +8,7 @@
  * @module @jiyr0119/dsh-write-gate/host/gate
  */
 import { DEFAULT_DETAIL_CHARS, DEFAULT_PREVIEW_CHARS, DEFAULT_TOOLS } from '../shared'
-import type { GatePlan, GatePolicy } from '../shared'
+import type { DegradedReason, GatePlan, GatePolicy } from '../shared'
 import { parsePatchPaths, patchText } from './patch'
 
 /** Input of one policy evaluation. */
@@ -21,6 +21,12 @@ export interface PlanGateInput {
   readonly policy: GatePolicy
   /** Whether an approval channel and an agent exist to route the question to. */
   readonly canAsk: boolean
+  /**
+   * Why a prompt cannot reach the user, when that is known. Set together with
+   * `canAsk: false` so a gated call returns a plan marked `degraded` instead of silently
+   * vanishing; the caller then records the trail row and still allows the call.
+   */
+  readonly degraded?: DegradedReason
 }
 
 /** One settings-like value that may arrive as a plain value or a live getter. */
@@ -200,8 +206,8 @@ export function buildPreview(tool: string, args: Record<string, unknown>, budget
  * @returns the plan to hand to the approval seam, or `null` to stand aside.
  */
 export function planGate(input: PlanGateInput): GatePlan | null {
-  const { tool, args, policy, canAsk } = input
-  if (!policy.enabled || !canAsk) return null
+  const { tool, args, policy, canAsk, degraded } = input
+  if (!policy.enabled) return null
   if (!policy.tools.includes(tool)) return null
 
   const record = asRecord(args) ?? {}
@@ -218,6 +224,11 @@ export function planGate(input: PlanGateInput): GatePlan | null {
     return null
   }
 
+  // A structural "nobody can be asked" still yields a plan (marked degraded) when a degraded
+  // reason is supplied; without one this keeps the historical "stand aside" behaviour.
+  const unavailable = !canAsk
+  if (unavailable && degraded === undefined) return null
+
   const budget = previewBudget(policy)
   const preview = buildPreview(tool, record, budget)
   const target = path === undefined ? '' : ` ${path}`
@@ -229,5 +240,6 @@ export function planGate(input: PlanGateInput): GatePlan | null {
     ...(files === undefined ? {} : { files }),
     reason,
     displayReason: `${reason}\n\n${preview}`,
+    ...(unavailable && degraded !== undefined ? { degraded } : {}),
   }
 }

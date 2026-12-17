@@ -64,6 +64,10 @@ type On = (event: string, listener: Listener, options?: { prepend?: boolean }) =
 type EventListener = (session: unknown, event: AuditEvent) => void
 type EventOn = (event: string, listener: EventListener) => () => void
 
+/** Session lifecycle listener (`session/disposed`). */
+type LifecycleListener = (session: unknown) => void
+type LifecycleOn = (event: string, listener: LifecycleListener) => () => void
+
 /** The slice of `ctx.fs` (`dsh-fs`) this plugin reads. */
 interface FsSeam {
   resolve(path: string, options?: { readonly cwd?: string; readonly signal?: AbortSignal }): Promise<unknown>
@@ -97,34 +101,52 @@ function approvalSeam(ctx: Context): ApprovalSeam | undefined {
 }
 
 /**
- * Effective approval policy for one session, folded the way the seam folds it: the session
- * override wins, then the service default.
- * @param seam - the composed approval seam.
- * @param session - the session the tool call belongs to.
- * @returns the policy; `never` means a request would be rejected without prompting.
+ * Why an approval prompt can or cannot reach the user for one call.
+ *
+ * The distinction matters: a structural absence (no seat, no routable session, the user set
+ * the policy to `never`) keeps the historical allow, but the trail and the status surface
+ * must say so; a runtime failure reading the policy is fail-closed instead.
  */
-function approvalPolicy(seam: ApprovalSeam, session: unknown): 'ask' | 'never' {
+export type ApprovalAvailability =
+  | { readonly kind: 'ask' }
+  | { readonly kind: 'degraded'; readonly reason: 'no-approval-seat' | 'no-agent' | 'policy-never' }
+  | { readonly kind: 'failure'; readonly reason: 'policy-error'; readonly message: string }
+
+/**
+ * Classify the approval seat for one call.
+ * @param ctx - plugin context.
+ * @param agent - agent that owns the call.
+ * @returns `ask` when a prompt can reach the user, `degraded` for structural gaps, `failure`
+ *   when reading the policy threw.
+ */
+export function approvalAvailability(ctx: Context, agent: unknown): ApprovalAvailability {
+  const seam = approvalSeam(ctx)
+  if (seam === undefined) return { kind: 'degraded', reason: 'no-approval-seat' }
+  const session = sessionOf(agent)
+  if (session === undefined) return { kind: 'degraded', reason: 'no-agent' }
   try {
-    return seam.overrideOf?.(session) ?? seam.config?.policy ?? 'ask'
-  } catch {
-    // An unreadable policy is treated as "do not ask": this gate never fails closed.
-    return 'never'
+    // Folding matches the seam: session override, then service default.
+    const policy = seam.overrideOf?.(session) ?? seam.config?.policy ?? 'ask'
+    return policy === 'never' ? { kind: 'degraded', reason: 'policy-never' } : { kind: 'ask' }
+  } catch (error) {
+    return { kind: 'failure', reason: 'policy-error', message: error instanceof Error ? error.message : String(error) }
   }
 }
 
 /**
- * Can this call reach a human? It needs a composed seam, a routed agent, and a policy that
- * actually prompts. Asking under `never` rejects the call without ever showing a dialog,
- * so the gate stands aside instead.
- * @param ctx - plugin context.
- * @param agent - agent that owns the call.
+ * Fail-closed decision: the write is refused with localized text when the approval policy
+ * cannot be read. Returning `deny` means the tool body never runs.
+ * @param message - diagnostic detail for the log.
  */
-function canPrompt(ctx: Context, agent: unknown): boolean {
-  const seam = approvalSeam(ctx)
-  if (seam === undefined || agent === null || typeof agent !== 'object') return false
-  const session = (agent as { readonly session?: unknown }).session
-  if (session === undefined) return false
-  return approvalPolicy(seam, session) === 'ask'
+function policyFailure(message: string): GateDecision {
+  return {
+    kind: 'deny',
+    reason: `write-gate: approval policy unreadable (${message})`,
+    displayReason: {
+      en: 'Write gate: the approval policy could not be read, so this write was refused.',
+      zh: '写入闸门:无法读取审批策略,已拒绝本次写入。',
+    },
+  }
 }
 
 /** Localized one-line card title. */
@@ -222,7 +244,7 @@ function tally(hunks: PreviewDetail['hunks'], truncated: boolean): { hunks: numb
   return { hunks: hunks?.length ?? 0, add, del, truncated }
 }
 
-/** `+3 -1`, dropping a zero side; `≥` marks a count cut short by the detail budget. */
+/** `+3 -1`, dropping a zero side; `atLeast` supplies words for a count cut short by the budget. */
 function countText(atLeast: string, add: number, del: number): string {
   const parts = [add > 0 ? `+${String(add)}` : '', del > 0 ? `\u2212${String(del)}` : ''].filter((part) => part !== '')
   return parts.length === 0 ? '' : `${atLeast}${parts.join(' ')}`
@@ -257,25 +279,38 @@ function verbOf(tool: string): SummaryText {
  * @param plan - the policy decision for this call.
  * @param detail - enriched preview; `hunks` may be empty when enrichment failed.
  */
-function summarize(plan: GatePlan, detail: PreviewDetail): SummaryText {
+export function summarize(plan: GatePlan, detail: PreviewDetail): SummaryText {
   const counts = tally(detail.hunks, detail.truncated === true)
   const files = plan.files ?? []
   const single = files.length > 0 ? files[0] : plan.path
   const many = files.length > 1
-  const target = many ? `${String(files.length)} files` : single
-  const targetZh = many ? `${String(files.length)} 个文件` : single
-  const atLeast = counts.truncated ? '≥' : ''
-  const size = countText(atLeast, counts.add, counts.del)
+  // When the budget cut the body short, say how many of the touched files the diff still
+  // shows: a truncated multi-file patch can hide whole files while the approval applies all.
+  const shownFiles = new Set<string>()
+  for (const hunk of detail.hunks ?? []) {
+    if (hunk.path !== undefined && hunk.path !== '') shownFiles.add(hunk.path)
+  }
+  const shown = Math.min(shownFiles.size, files.length)
+  const cut = counts.truncated
+  const target = many ? `${String(files.length)} files${cut ? ` (${String(shown)} shown)` : ''}` : single
+  const targetZh = many ? `${String(files.length)} 个文件${cut ? `(已显示 ${String(shown)} 个)` : ''}` : single
+  // Never a bare `≥`: the approval title is the first (and sometimes only) line the user
+  // reads, so the truncation is stated in words, in the title itself.
+  const size = countText(cut ? 'at least ' : '', counts.add, counts.del)
+  const sizeZh = countText(cut ? '至少 ' : '', counts.add, counts.del)
+  const cutEn = cut ? ' · preview cut' : ''
+  const cutZh = cut ? ' · 预览已截断' : ''
   const verb = verbOf(plan.tool)
   const head = (word: string, name: string | undefined): string => (name === undefined || name === '' ? word : `${word} ${name}`)
 
   if (counts.hunks === 0) {
     // Enrichment failed (no reader, unreadable target, ambiguous edit): say so instead of
     // silently showing a bare tool name, and never fall back to multi-line preview text.
-    return { en: `${head(verb.en, target)} · preview only`, zh: `${head(verb.zh, targetZh)} · 仅预览` }
+    return { en: `${head(verb.en, target)} · preview only${cutEn}`, zh: `${head(verb.zh, targetZh)} · 仅预览${cutZh}` }
   }
   const tail = size === '' ? '' : ` · ${size}`
-  return { en: `${head(verb.en, target)}${tail}`, zh: `${head(verb.zh, targetZh)}${tail}` }
+  const tailZh = sizeZh === '' ? '' : ` · ${sizeZh}`
+  return { en: `${head(verb.en, target)}${tail}${cutEn}`, zh: `${head(verb.zh, targetZh)}${tailZh}${cutZh}` }
 }
 
 /**
@@ -321,19 +356,33 @@ export function gateStatus(ctx: Context, ledger: SessionLedger, config: GateConf
       const seam = approvalSeam(ctx)
       const session = ledger.sessionOf(sessionId)
       const fallback = seam?.config?.policy ?? 'ask'
-      const approval = session === undefined || seam === undefined ? fallback : approvalPolicy(seam, session)
-      return {
+      const base = {
         enabled: policy.enabled,
         tools: [...policy.tools],
         allowPaths: [...policy.allowPaths],
         previewChars: previewBudget(policy),
         detailChars: detailBudget(policy),
         rememberApprovals: policy.rememberApprovals,
-        policy: approval,
-        // A prompt needs a seam, a routable session and an interactive policy; the ledger
-        // only knows a session once this gate has seen one of its calls.
-        canPrompt: seam !== undefined && session !== undefined && approval === 'ask',
         grants: ledger.grantsOf(sessionId),
+      }
+      if (seam === undefined) {
+        // Structural: this profile never mounts an approval seat. The panel must not pretend
+        // this is an ordinary "waiting for the next write" idle state.
+        return { ...base, policy: 'never', canPrompt: false, degraded: true, degradedReason: 'no-approval-seat' }
+      }
+      if (session === undefined) {
+        // Not a lie: the gate has not seen this session yet, so a later write may still ask.
+        return { ...base, policy: fallback, canPrompt: false, degraded: false }
+      }
+      try {
+        const approval = seam.overrideOf?.(session) ?? seam.config?.policy ?? 'ask'
+        if (approval === 'never') {
+          return { ...base, policy: 'never', canPrompt: false, degraded: true, degradedReason: 'policy-never' }
+        }
+        return { ...base, policy: 'ask', canPrompt: true, degraded: false }
+      } catch {
+        // Runtime failure: the gate refuses writes until the policy can be read again.
+        return { ...base, policy: 'never', canPrompt: false, degraded: true, degradedReason: 'policy-error' }
       }
     },
     revoke(sessionId, tool, path) {
@@ -356,37 +405,24 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     if (session !== undefined && session !== null && typeof session === 'object') ledger.observe(session, event)
   })
   ctx.effect(() => stopAudit)
+  // A disposed session cannot use its grants or show its trail again; release its previews
+  // and audit rows so a long-lived Host does not accumulate closed sessions in memory.
+  const onLifecycle = (ctx as unknown as { on: LifecycleOn }).on
+  const stopDispose = onLifecycle.call(ctx, 'session/disposed', (session) => {
+    if (session !== undefined && session !== null && typeof session === 'object') ledger.forgetSession(session)
+  })
+  ctx.effect(() => stopDispose)
   const dispose = on.call(ctx, 'tools/pre-execute', async (exec, next) => {
     const policy = resolvePolicy(config)
+    const availability = approvalAvailability(ctx, exec.agent)
     const plan = planGate({
       tool: exec.name,
       args: exec.arguments,
       policy,
-      canAsk: canPrompt(ctx, exec.agent),
+      canAsk: availability.kind === 'ask',
+      ...(availability.kind === 'ask' ? {} : { degraded: availability.reason }),
     })
     if (plan === null) return next()
-    // Let downstream policy decide first: a denial stays a denial, and we only ask when
-    // the call would otherwise be allowed. An ask that already exists keeps its reason,
-    // so composing with another gate (auto review) does not swallow its explanation.
-    const downstream = await next()
-    if (downstream.kind === 'ask') {
-      const askSession = sessionOf(exec.agent)
-      if (askSession === undefined) return mergeAsk(downstream, summarize(plan, { text: plan.displayReason }))
-      // Another listener already raised the question; still capture the diff and the audit
-      // entry for it, otherwise the detail slot, the audit tab and `rememberApprovals` all
-      // go blind exactly in the composed case.
-      const meta: CallMeta = {
-        tool: exec.name,
-        ...(plan.path === undefined ? {} : { path: plan.path }),
-        ...(plan.files === undefined ? {} : { files: plan.files }),
-        key: policy.rememberApprovals ? grantKey(exec.name, plan.path) : null,
-      }
-      const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
-      ledger.noteAsk(callIdOf(exec), askSession, meta)
-      ledger.noteDetail(callIdOf(exec), detail)
-      return mergeAsk(downstream, summarize(plan, detail))
-    }
-    if (downstream.kind !== 'allow') return downstream
     const session = sessionOf(exec.agent)
     const meta: CallMeta = {
       tool: exec.name,
@@ -394,6 +430,33 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
       ...(plan.files === undefined ? {} : { files: plan.files }),
       key: policy.rememberApprovals ? grantKey(exec.name, plan.path) : null,
     }
+    // Runtime failure: fail closed. The tool body (`next`) is never reached, and the refusal
+    // is localized in the approval strip instead of silently writing the file.
+    if (availability.kind === 'failure') {
+      if (session !== undefined) ledger.noteBlocked(session, meta, availability.reason, callIdOf(exec))
+      return policyFailure(availability.message)
+    }
+    // Structural gap: the write is allowed, but the trail must say nobody was asked and the
+    // status surface marks the session degraded.
+    if (availability.kind === 'degraded') {
+      if (session !== undefined) ledger.noteDegraded(session, meta, availability.reason, callIdOf(exec))
+      return next()
+    }
+    // Let downstream policy decide first: a denial stays a denial, and we only ask when
+    // the call would otherwise be allowed. An ask that already exists keeps its reason,
+    // so composing with another gate (auto review) does not swallow its explanation.
+    const downstream = await next()
+    if (downstream.kind === 'ask') {
+      if (session === undefined) return mergeAsk(downstream, summarize(plan, { text: plan.displayReason }))
+      // Another listener already raised the question; still capture the diff and the audit
+      // entry for it, otherwise the detail slot, the audit tab and `rememberApprovals` all
+      // go blind exactly in the composed case.
+      const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
+      ledger.noteAsk(callIdOf(exec), session, meta)
+      ledger.noteDetail(callIdOf(exec), detail, session)
+      return mergeAsk(downstream, summarize(plan, detail))
+    }
+    if (downstream.kind !== 'allow') return downstream
     if (meta.key !== null && session !== undefined && ledger.allows(session, meta.key)) {
       ledger.noteRemembered(session, meta)
       return downstream
@@ -402,7 +465,7 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
     // Park the key before the platform appends the audit pair that will confirm or drop it.
     if (session !== undefined) ledger.noteAsk(callIdOf(exec), session, meta)
-    ledger.noteDetail(callIdOf(exec), detail)
+    ledger.noteDetail(callIdOf(exec), detail, session)
     // Always one line: the platform renders this title at 15px without honoring newlines.
     const title = summarize(plan, detail)
     return { kind: 'ask', reason: plan.reason, displayReason: { en: title.en, zh: title.zh } }

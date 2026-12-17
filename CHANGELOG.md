@@ -1,5 +1,155 @@
 # Changelog
 
+## [0.10.1] - 2026-12-17
+
+### 修复 Fixed — web 启动崩溃(P0)
+
+- **详情槽位与平台同优先级注册,加载顺序决定谁崩**:`conversation.approval.detail` 是 `single`
+  槽位,平台 `@deepseek-ai/dsh-client-ui-chat` 自身在优先级 `0` 注册(`ApprovalCommand`)。本插件
+  此前同样不传优先级(默认 `0`),于是:平台先注册时本插件的异常被 `try/catch` 吞掉(富 div 详情其实
+  **一直没生效**);本轮重装让 write-gate 的 bundle 先注册,`ui-chat`(required)在 boot 时抛
+  `single slot "conversation.approval.detail" already has a registration at priority 0 …` → web
+  启动崩溃。现在详情注册固定为显式**负优先级** `APPROVAL_DETAIL_PRIORITY = -1`:低于平台内置的
+  `0`;槽位语义是「不同优先级可共存、最低者渲染」,所以任何加载顺序都不再冲突,且本插件的结构化
+  diff 真正以 shadow 方式生效。
+- **注册生命周期归本插件所有**:所有 `slots.inject(...)` 的 disposer 统一交给 `ctx.effect` 管理,
+  dispose 时同时注销声明等待与条目;重复 `apply`(HMR/重载)先移除同单元格的旧注册再注册,不可能
+  产生第二个同优先级注册。右侧栏 `sidebar.right.pane.tab` / `.title` 与 `plugins.row.config`
+  都是 `keyed` 且键由本插件独占,平台不会占用这些单元格,因此保持默认优先级、只补生命周期。
+  `SlotsLike.register` 的 options 类型补上 `priority?: number`。
+- **回归测试**:新增 `test/slot-registration.test.ts`(11 例)与忠实复刻槽位语义的测试替身
+  `test/slots-fake.ts`(`single`/`keyed`/`list` 同优先级 throw、最低优先级渲染、声明等待与
+  dispose)。覆盖顺序 A(write-gate 先 → 平台注册不得抛错)、顺序 B(平台先 → 不抛错且 shadow
+  生效)、重复 apply + dispose、dispose 取消未声明等待,以及 approval detail 优先级为负的断言。
+  在修复前的代码上同一组用例 **5 例失败**(顺序 A 复现平台原样报错),修复后全绿。
+- **声明槽位 owner 包**:`dsh.client.inject` 补 `@deepseek-ai/dsh-client-ui-approval`
+  (app.asar 内 `registerFactory('conversation.approval.card', { children: {
+  'conversation.approval.detail': { kind: 'single', scope: 'session' } } })` 所在包)和
+  `@deepseek-ai/dsh-client-ui-plugin-manager`(`plugins.row.config` 的 `registerFactory`
+  声明方)。注意:rc.3 的 `dsh.client.inject` 只决定 **bundle 加载/预取顺序**
+  (`@deepseek-ai/dsh-client-modules` 的 `arriveGraphRow`;graph 排序只看 `external` 边,
+  cordis entry 用 `{ name: id }` 创建),**不决定 apply 顺序** —— 声明顺序的兜底仍是
+  `slots.inject()` 的声明等待 + 负优先级 + 冲突留痕跳过。缺包时该边被静默跳过,极简组合
+  仍可激活(有回归用例)。
+- **配置页 owner props 覆盖表单**:`<ConfigPanel>` 的 `{...props}` 曾排在 `form={form}`
+  之后,`plugins.row.config` owner 传入的 `form`(`ConfigPageForm`,没有 `getSnapshot`)会覆盖
+  本插件自己的 `configForms` face,打开配置页即 `getSnapshot is not a function` 崩页。现在
+  `form` 放在 spread 之后固定生效;`ConfigPanel` 另加 `isConfigFormFace` 防御:拿到形状不对的
+  form 时渲染只读降级文案(`config.unavailable`)而不是抛错。新增 DOM 用例:注入带 owner
+  `form`/`view` 的 props 时不崩且仍渲染真实表单。
+- **显式优先级 + 冲突不崩**:`sidebar.right.pane.tab` / `.title` 与 `plugins.row.config` 三个
+  keyed 单元格显式写 `OWN_CELL_PRIORITY = 0`(自己的格子,不 shadow);`single` 的 approval
+  detail 去掉无意义的 `key`。新增冲突守卫:同格同优先级已被占用时 `console.error` 留痕并跳过
+  (含 `SlotRegistry.inject` 延迟声明回调内的冲突 —— 平台会把那里的异常 `queueMicrotask`
+  重抛成未捕获异常,这正是 boot 崩溃形态),不再中止 `apply`;`contributeOnce` 让右侧栏 tab
+  类型在重复 apply 时先 dispose 旧类型再注册,不再被 `tabs.register` 重名抛出遮蔽。
+
+## [0.10.0] - 2026-12-17
+
+### 新增 Added — 审计证据导出
+
+- **导出的 JSON 带出 diff**:右侧栏的导出从「只有条目」升级为完整证据文件:
+  `format` / `version` / `entries`(保持最旧在前)/ `previews`(按 `callId` 索引,
+  有结构化 hunk 时给 hunk,否则给纯文本)/ `stats`(含 `entriesWithoutPreview`)。导出期间显示
+  `已取 N/总数` 并可取消,完成后提示条数与 diff 数;单个预览读不到时保留该条目继续导出,
+  而不是让整个文件失败。
+- **预览缓存有界**:审计窗口仍是每会话 200 条;捕获的 diff 放进一个**跨会话共享的 LRU 缓存**
+  (≤512 份、估算约 8 MiB),读/写都会刷新使用顺序。行被挤出窗口、会话 `session/disposed`、
+  或全局预算吃紧时释放对应 diff。此前 64 个会话 × 200 条会常驻 12,800 份预览(默认预算约 108 MiB,
+  上限预算约 566 MiB),且 README 承诺的「会话结束释放」并未实现。
+- **展示元数据**:包根 `icon.svg`(36×36 家族线稿 + 蓝色放行勾)、`locale/en.json` 与
+  `locale/zh.json`(标题 / 描述 / 详情路径)、`docs/DETAIL.md` / `docs/DETAIL.zh.md` 与
+  `docs/preview.svg`;`exports` 增加 `./icon` 与 `./locale/*.json`,`files` 增加
+  `icon.svg` 与 `locale`。插件管理器不再回退到 npm 包名、双语长描述和默认图形。
+
+### 变更 Changed
+
+- 导出文件名带会话前缀与本地时间戳,同一标签的多次导出不会互相覆盖或难以排序。
+- 审计行改用 `callId` 作 React key:结果落定会改写行的时间戳,旧 key 会让行重挂载并丢焦点。
+- 载入中、读取失败、导出中 / 成功 / 失败都有中英双语文案;读取、导出、撤销失败是**三个独立**的
+  `role="alert"`(两秒轮询只清读取错误,导出/撤销失败不会被轮询吞掉);一个常驻的
+  `aria-live="polite"` region 播报进度与成功;导出按钮的标签说明包含条数与 diff。
+
+### 修复 Fixed(第二轮 UX 复验后)
+
+- **必须修 · 截断 diff 的知情同意**:此前 `partial` 标签埋在 `.wg-diff` 滚动区底部、标题里的 `≥`
+  没有解释;`apply_patch` 被预算截断时可能整份文件没显示却批准完整写入。现在:
+  - 标题行直接写「预览已截断 / preview cut」,计数改成「至少 +3 −1 / at least +3 −1」,多文件补丁写
+    「N 个文件(已显示 K 个)/ N files (K shown)」;
+  - 详情槽位在滚动帧**之前**常驻告知条:批准仍会应用完整改动、实际显示的 diff 行数、M 个文件中的 K 个,
+    并列出本次审批将写入的**全部文件**(含 diff 被整份截掉的文件);纯文本回退被客户端 40 行裁剪时同样告知;
+  - `aria-describedby` 把 diff 区域关联到该告知条。新增 `test/approval-detail.test.ts` 的 DOM 断言
+    (首屏位置、文件数/标题一致、完整文件清单)。
+- **低 · N1 统计口径**:`toExportedPreview` 对缺 `text` 的 detail 返回 `null`,不再把空对象计入
+  `stats.previews`;`stats.entriesWithoutPreview` 显式标出没有 diff 的条目。
+- **UX · 导出过程**:进度 `N/总数` + 取消(`AbortSignal` 停止调度,取消不下载);导出按钮改
+  `aria-disabled`(不再 `disabled` 丢焦点,完成保留按钮焦点);英文导出成功文案改为无单复数歧义。
+- **UX · 播报/状态**:常驻 live region(先挂载后更新);切换会话清空 notice/错误/展开行;撤销失败用独立
+  `action` 槽,不再被轮询清掉;`asked` 从灰色 idle 改为 warn 进行中。
+- **UX · 可发现性**:工具栏 h2 改为「审计记录 / Audit trail」(tab 名保持「写入闸门」);导出按钮的
+  title/aria-label 带条数;可展开审计行加 chevron;`aria-controls` 指向的详情容器保持挂载(收起时 `hidden`),
+  不再悬空。
+- **UX · 一致/证据**:状态色改用平台真实 token(`state-*-primary`,修掉三个不存在的 token);`tab.noDetail`
+  文案改为「预览已被释放或未捕获」以匹配全局 LRU;README 中英、`docs/design.md`、`shared.ts` 注释同步。
+
+### 修复 Fixed(独立验证后)
+
+- **严重 · `apply_patch` 路径解析与平台不一致**:`host/patch.ts` 原以 `^\*\*\* ...` 匹配文件头,
+  不容忍行首空白;而平台批解析器(`@deepseek-ai/dsh-fs-patch` 的 `parsePatch`)在上一操作是
+  新增/删除(或补丁开头)时会裁掉整行两端空白。复现:补丁里先写 `*** Add File: docs/a.md`
+  (命中 `docs/**` 白名单),再写缩进的 `  *** Add File: src/evil.ts`;平台会写两个文件,
+  闸门只解析到 `docs/a.md`,于是整份补丁被放行 —— 白名单被绕过。现在按平台规则扫描:
+  非 update 段允许行首空白,update 块内部缩进行按 hunk 正文处理(平台只裁行尾);
+  CRLF 归一化;`*** Move to:` 目的地与重复路径/无 hunk 头的补丁都覆盖。无法归因到路径时
+  `planGate` 仍然审批(fail-safe),并加了「宽白名单 + 无法归因补丁仍审批」的回归用例。
+- **中 · 预览缓存无全局上限、无会话清理**:全局条目/字节预算 + LRU 淘汰 + `session/disposed`
+  时 `SessionLedger.forgetSession` 清理该会话的审计、预览、授权与挂起问答;README(中英)、
+  `docs/design.md` 与 CHANGELOG 的缓存描述同步为实际实现。
+- **低 · 导出失败提示被轮询清掉**:`panel.tsx` 拆出独立 `exportError`,两秒轮询只清读取错误,
+  导出失败保留到下一次导出;补组件级 DOM 断言(`renderToStaticMarkup` 的 alert 节点)与轮询解耦用例。
+- **低 · 导出用普通对象做 callId 键**:`audit-export.ts` 改用 null 原型累加器 + `Object.hasOwn`,
+  `constructor` / `__proto__` / `toString` 三个键都能导出并随 JSON 往返;`collectPreviews` 同样修复。
+- **低 · icon 墨迹超出家族光学范围**:盾牌围绕 (18,18) 等比缩至 0.9,实渲染墨迹从
+  `6.25..29.75 × 4..31.63` 收到 `7.3..28.7 × 5.3..30.4`(5–31 内,stroke 2、双色调不变),
+  24/36/56px 白底/`#14161A` 目检可读;`metadata.test` 增加按路径锚点+描边外扩计算的墨迹范围断言。
+
+### 修复 Fixed(最终 UX 验收后)
+
+- **P0-1 · 审批不可达时不再静默放行 / 谎报正常**:
+  - 结构性缺失(无 approval 服务、无路由会话、用户显式把策略设为 `never`)保留放行,但 `SessionLedger`
+    写一条 outcome `allowed-degraded` 的审计行(`reason` 写明「allowed without a prompt: …」),
+    `writeGate.status` 新增 `degraded` / `degradedReason`;审计 tab 显示红色降级条「降级:本会话无法请求
+    审批」+「写入会直接落盘」,不再复用 idle 文案。
+  - 运行时失败(读 `approval.overrideOf` / `config.policy` 抛错)改为 **fail-closed**:返回本地化
+    `deny`(中英),不调用 `next()`,工具调用体不执行;审计记 `unavailable` + 原因,status 标 `policy-error`,
+    面板提示「在恢复前写入会被拒绝」。(`approval.request` 由平台在 ask 之后调用,失败时平台不会执行
+    工具体;插件侧直接读取的席位接口就是策略读取。)
+  - 测试:`listener` +5(结构性无席位/never 留痕、抛错 fail-closed 且 `next` 未调用、未受拦工具与关闭
+    状态不误伤、无 session 时保持结构性)、`status` +2、`panel` +5(降级条 DOM 与 idle 文案互斥);
+    `smoke-host` 新增两条真产物用例。
+- **P0-3 · 配置页与撤销的 AA**:
+  - `config-panel.tsx` 拆出纯 `ConfigPanelView`:加载态 `role="status"`(常驻 polite region)、保存失败
+    `role="alert"`、数字输入越界挂 `aria-invalid` + `aria-describedby`(提示 + 错误文案)、保存成功走
+    常驻 polite 播报「设置已保存」;新增文案 key `config.loading` / `config.saved`。
+  - `ui.ts` 的 `.wg-ghost` / `.wg-hunkhead` 加 `min-height: 24px`;`panel.tsx` 撤销按钮补
+    `aria-label="{撤销} {tool} {path}"`(抽出 `GrantList` 以便 DOM 断言)。
+  - 测试:`config-panel` 6 个 DOM 断言 + `panel` 撤销可访问名;`ui.test` 钉住 24px 目标。
+- **顺手项**:`locale/zh.json` 的 `meta.description` 半角 `,;:` 全部改全角;`ui.ts` 12 处 11–12px 信息性
+  `label-tertiary` 文本改 `label-secondary`(浅色 3.7:1 → 5.8:1),仅保留 chevron / diff 行号 / diff 符号
+  3 处装饰性 tertiary;README 中英「失败方向」与 Known limits、`docs/design.md` §2/§4 同步降级/fail-closed
+  语义。
+
+### 测试 Tests
+
+- 221 个用例 / 16 个文件(三轮共 +64:第一轮 +27;第二轮 +16;第三轮 +21:listener 5、panel 5、
+  status 2、ui 2、metadata 1、config-panel 6)—— 只增不减;`tsc --noEmit`、host / client 冒烟
+  (新增降级放行与 fail-closed 用例)与构建通过。
+
+### 未改动 Unchanged
+
+- Host 判决、审批席位、记忆授权与 Remote 协议(`audit` / `detail` / `status` / `revoke`)未改;
+  本次只扩展了导出的组合方式与本地保留窗口。
+
 ## [0.9.0] - 2026-12-15
 
 ### 变更 Changed — 界面重做

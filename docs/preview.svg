@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" fill="none">
+  <!-- Write gate — text-free feature illustration, readable on light and dark backgrounds. -->
+  <!-- approval card -->
+  <g stroke="#7C8698" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="36" y="44" width="382" height="212" rx="16"/>
+    <path d="M36 88H418"/>
+    <circle cx="60" cy="67" r="5" stroke="#B8860B"/>
+    <path d="M76 61h148M76 70h104" stroke-width="1.5"/>
+    <rect x="56" y="102" width="342" height="100" rx="8" stroke-width="1.4"/>
+    <path d="M118 102v100" stroke-width="1.2"/>
+    <rect x="268" y="222" width="52" height="20" rx="10" stroke-width="1.6"/>
+  </g>
+
+  <!-- diff rows: tinted add / delete bands, marker dashes, code bars -->
+  <rect x="57" y="103" width="340" height="19" rx="2" fill="#3FBF7F" fill-opacity="0.14"/>
+  <rect x="57" y="143" width="340" height="19" rx="2" fill="#E06060" fill-opacity="0.14"/>
+  <rect x="57" y="163" width="340" height="19" rx="2" fill="#3FBF7F" fill-opacity="0.14"/>
+  <g stroke-width="1.6" stroke-linecap="round">
+    <path d="M124 112h12" stroke="#3FBF7F"/>
+    <path d="M124 152h12" stroke="#E06060"/>
+    <path d="M124 172h12" stroke="#3FBF7F"/>
+    <path d="M124 132h12M124 192h12" stroke="#7C8698" stroke-opacity="0.55"/>
+  </g>
+  <g fill="#7C8698" fill-opacity="0.58">
+    <rect x="72" y="110" width="16" height="4" rx="2"/>
+    <rect x="96" y="110" width="12" height="4" rx="2"/>
+    <rect x="72" y="130" width="16" height="4" rx="2"/>
+    <rect x="96" y="130" width="12" height="4" rx="2"/>
+    <rect x="72" y="150" width="16" height="4" rx="2"/>
+    <rect x="96" y="150" width="12" height="4" rx="2"/>
+    <rect x="72" y="170" width="16" height="4" rx="2"/>
+    <rect x="96" y="170" width="12" height="4" rx="2"/>
+    <rect x="72" y="190" width="16" height="4" rx="2"/>
+    <rect x="96" y="190" width="12" height="4" rx="2"/>
+  </g>
+  <g fill="#7C8698" fill-opacity="0.82">
+    <rect x="146" y="110" width="150" height="5" rx="2.5"/>
+    <rect x="304" y="110" width="62" height="5" rx="2.5"/>
+    <rect x="146" y="130" width="210" height="5" rx="2.5"/>
+    <rect x="146" y="150" width="118" height="5" rx="2.5"/>
+    <rect x="272" y="150" width="46" height="5" rx="2.5"/>
+    <rect x="146" y="170" width="176" height="5" rx="2.5"/>
+    <rect x="330" y="170" width="40" height="5" rx="2.5"/>
+    <rect x="146" y="190" width="96" height="5" rx="2.5"/>
+  </g>
+
+  <!-- allow action (brand blue) -->
+  <rect x="330" y="222" width="52" height="20" rx="10" fill="#247BBF"/>
+  <path d="m340 232 3.2 3.2 6.2-6.8" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- gate badge in the card header: shield plus approval check -->
+  <g stroke="#7C8698" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M388 52.5 401 57v8.6c0 6.6-5.4 10.8-13 13.4-7.6-2.6-13-6.8-13-13.4V57Z"/>
+  </g>
+  <path d="m381.5 65.5 3.6 3.6 5.8-6.8" stroke="#247BBF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- right sidebar: audit tab -->
+  <g stroke="#7C8698" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="446" y="44" width="158" height="212" rx="14"/>
+    <rect x="458" y="56" width="78" height="20" rx="6" stroke="#247BBF"/>
+  </g>
+  <path d="M468 66h34" stroke="#7C8698" stroke-width="1.5" stroke-opacity="0.6" stroke-linecap="round"/>
+
+  <!-- status: ready dot and explanation bars -->
+  <circle cx="467" cy="92" r="3.5" fill="#3FBF7F"/>
+  <g fill="#7C8698">
+    <rect x="478" y="88" width="74" height="5" rx="2.5" fill-opacity="0.72"/>
+    <rect x="458" y="112" width="48" height="4" rx="2" fill-opacity="0.5"/>
+  </g>
+
+  <!-- audit rows: time, tool, path and outcome marker -->
+  <g fill="#7C8698">
+    <rect x="458" y="130" width="18" height="5" rx="2.5" fill-opacity="0.5"/>
+    <rect x="482" y="130" width="24" height="5" rx="2.5" fill-opacity="0.62"/>
+    <rect x="512" y="130" width="58" height="5" rx="2.5" fill-opacity="0.8"/>
+    <rect x="458" y="154" width="18" height="5" rx="2.5" fill-opacity="0.5"/>
+    <rect x="482" y="154" width="24" height="5" rx="2.5" fill-opacity="0.62"/>
+    <rect x="512" y="154" width="44" height="5" rx="2.5" fill-opacity="0.8"/>
+    <rect x="458" y="178" width="18" height="5" rx="2.5" fill-opacity="0.5"/>
+    <rect x="482" y="178" width="24" height="5" rx="2.5" fill-opacity="0.62"/>
+    <rect x="512" y="178" width="52" height="5" rx="2.5" fill-opacity="0.8"/>
+    <rect x="458" y="202" width="18" height="5" rx="2.5" fill-opacity="0.5"/>
+    <rect x="482" y="202" width="24" height="5" rx="2.5" fill-opacity="0.62"/>
+    <rect x="512" y="202" width="38" height="5" rx="2.5" fill-opacity="0.8"/>
+  </g>
+  <circle cx="596" cy="132.5" r="3" fill="#3FBF7F"/>
+  <circle cx="596" cy="156.5" r="3" fill="#E06060"/>
+  <circle cx="596" cy="180.5" r="3" fill="#7C8698" stroke-opacity="0.55"/>
+  <circle cx="596" cy="204.5" r="3" fill="#3FBF7F"/>
+
+  <!-- export action at the bottom of the sidebar -->
+  <g stroke="#7C8698" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="458" y="228" width="64" height="18" rx="9"/>
+    <path d="M470 237v-6M467.5 234.5 470 237l2.5-2.5M466 240h8" stroke-width="1.4"/>
+  </g>
+</svg>

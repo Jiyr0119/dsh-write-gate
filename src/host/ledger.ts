@@ -12,7 +12,25 @@
  *
  * @module @jiyr0119/dsh-write-gate/host/ledger
  */
-import type { AuditEntry, AuditOutcome, PreviewDetail } from '../shared'
+import { AUDIT_ENTRY_CAP } from '../shared'
+import type { AuditEntry, AuditOutcome, DegradedReason, PreviewDetail } from '../shared'
+
+/**
+ * Human-readable trail reason for a call the gate acted on without asking.
+ * @param reason - why no prompt was possible.
+ */
+export function degradedReasonText(reason: DegradedReason): string {
+  switch (reason) {
+    case 'no-approval-seat':
+      return 'allowed without a prompt: no approval service is mounted in this profile'
+    case 'no-agent':
+      return 'allowed without a prompt: the call has no agent/session to ask through'
+    case 'policy-never':
+      return 'allowed without a prompt: this session’s approval policy is "never"'
+    case 'policy-error':
+      return 'refused: the approval policy could not be read'
+  }
+}
 
 /** The slice of a session log event this module folds. */
 export interface AuditEvent {
@@ -49,14 +67,53 @@ export interface CallMeta {
 /** Bounds: a long session must not grow these maps without limit. */
 const MAX_PENDING = 256
 
-/** Entries kept per session in the audit index. */
-const MAX_ENTRIES = 200
-
-/** Diffs kept for the approval-card detail slot. */
-const MAX_DETAILS = 40
-
 /** Session objects kept for grant lookups by id; the WeakMap would not be enumerable. */
 const MAX_SESSIONS = 64
+
+/**
+ * Global cap on captured previews, across every session.
+ *
+ * One shared cache rather than one map per session: a profile can keep many sessions alive,
+ * and `64 sessions × 200 previews` made the worst-case resident preview set 12,800 items
+ * (hundreds of MiB at the maximum budgets). The per-session audit trail stays at
+ * {@link AUDIT_ENTRY_CAP}; the diffs behind it are a shared, evictable cache.
+ */
+export const PREVIEW_CACHE_ENTRY_CAP = 512
+
+/**
+ * Global cap on the estimated resident size of captured previews.
+ *
+ * The estimate counts UTF-16 code units (two bytes each), which is close for the mostly
+ * ASCII diff text and an upper bound for UTF-8 on disk. A soft bound is enough: previews are
+ * individually small (the Host caps one at `detailChars`), and the point is to keep the
+ * whole cache from growing without limit.
+ */
+export const PREVIEW_CACHE_BYTE_CAP = 8 * 1024 * 1024
+
+/** One captured preview in the shared LRU cache. */
+interface CachedPreview {
+  /** Session that owns the preview; `undefined` when the session exposed no id. */
+  readonly sessionId: string | undefined
+  /** Structured (or flat) preview shown by the approval card and the audit tab. */
+  readonly detail: PreviewDetail
+  /** Approximate resident size in bytes, for {@link PREVIEW_CACHE_BYTE_CAP}. */
+  readonly weight: number
+}
+
+/**
+ * Estimated resident size of one captured preview.
+ * @param detail - preview as it is stored.
+ * @returns serialized size in bytes (UTF-16 code units, two bytes each).
+ */
+export function previewWeight(detail: PreviewDetail): number {
+  try {
+    return JSON.stringify(detail).length * 2
+  } catch {
+    // A preview is always plain data; should a hostile value slip through, charge it the
+    // minimum rather than let an unserializable object sit outside the budget.
+    return 0
+  }
+}
 
 /** One remembered grant as the settings surface reports it. */
 export interface GrantReport {
@@ -100,8 +157,17 @@ export class SessionLedger {
   private readonly sessionsById = new Map<string, object>()
   /** Audit trail per session id, oldest first. */
   private readonly audit = new Map<string, AuditEntry[]>()
-  /** Last captured preview per call id, for the approval-card detail slot. */
-  private readonly details = new Map<string, { at: number; detail: PreviewDetail }>()
+  /**
+   * Captured previews, keyed by call id and ordered least-recently-used first.
+   *
+   * Global rather than per-session on purpose: the cache is bounded by
+   * {@link PREVIEW_CACHE_ENTRY_CAP} and {@link PREVIEW_CACHE_BYTE_CAP}, and reading or
+   * rewriting a preview moves it to the recent end. A preview is dropped when its audit row
+   * leaves the trail, when its session is disposed, or when the cache needs room.
+   */
+  private readonly details = new Map<string, CachedPreview>()
+  /** Running sum of {@link CachedPreview.weight}, so the byte budget is O(1) to check. */
+  private detailBytes = 0
 
   /**
    * Park the ask about to be returned so its outcome can be attributed to this key.
@@ -126,14 +192,45 @@ export class SessionLedger {
   }
 
   /**
+   * Record a gated write the gate let through because no prompt could reach the user.
+   *
+   * Structural absence of the approval seat must stay visible: without this row the trail
+   * looks identical to "the gate is off", which is exactly the silent-failure problem.
+   * @param session - session the call belongs to (no row can be written without one).
+   * @param meta - tool, path and files.
+   * @param reason - why no prompt was possible.
+   * @param callId - tool call id, so the row can be correlated with the call.
+   */
+  noteDegraded(session: object, meta: CallMeta, reason: DegradedReason, callId?: string): void {
+    this.append(session, meta.tool, meta.path, 'allowed-degraded', callId, meta.files, degradedReasonText(reason))
+  }
+
+  /**
+   * Record a gated write the gate refused because the approval policy could not be read.
+   * @param session - session the call belongs to.
+   * @param meta - tool, path and files.
+   * @param reason - the runtime failure that caused the refusal.
+   * @param callId - tool call id, so the row can be correlated with the call.
+   */
+  noteBlocked(session: object, meta: CallMeta, reason: DegradedReason, callId?: string): void {
+    this.append(session, meta.tool, meta.path, 'unavailable', callId, meta.files, degradedReasonText(reason))
+  }
+
+  /**
    * Keep the preview so the approval card's detail slot can render it.
    * @param callId - tool call id.
    * @param detail - structured preview.
+   * @param session - session the call belongs to, so the preview is bounded with its trail.
    */
-  noteDetail(callId: string | undefined, detail: PreviewDetail): void {
+  noteDetail(callId: string | undefined, detail: PreviewDetail, session?: object): void {
     if (callId === undefined) return
-    if (this.details.size >= MAX_DETAILS) this.details.delete(this.details.keys().next().value as string)
-    this.details.set(callId, { at: Date.now(), detail })
+    const sessionId = session === undefined ? undefined : idOf(session)
+    // Re-capturing the same call replaces its preview, not duplicates its weight.
+    this.dropDetail(callId)
+    const weight = previewWeight(detail)
+    this.details.set(callId, { sessionId, detail, weight })
+    this.detailBytes += weight
+    this.trimDetails(callId)
   }
 
   /**
@@ -258,7 +355,61 @@ export class SessionLedger {
    * @param callId - tool call id.
    */
   detail(callId: string): PreviewDetail | undefined {
-    return this.details.get(callId)?.detail
+    const hit = this.details.get(callId)
+    if (hit === undefined) return undefined
+    // LRU: a diff the user just opened is the last one that should be evicted.
+    this.details.delete(callId)
+    this.details.set(callId, hit)
+    return hit.detail
+  }
+
+  /**
+   * Forget everything a finished session left behind.
+   *
+   * The platform emits `session/disposed` when a session leaves the store; the ledger listens
+   * so a closed session does not keep its trail, its previews, its grants or its pending asks
+   * resident for the life of the process.
+   * @param session - the session that is no longer live.
+   */
+  forgetSession(session: object): void {
+    const sessionId = idOf(session)
+    this.granted.delete(session)
+    if (sessionId !== undefined) {
+      this.audit.delete(sessionId)
+      this.grantedById.delete(sessionId)
+      this.sessionsById.delete(sessionId)
+      for (const [callId, cached] of this.details) {
+        if (cached.sessionId === sessionId) this.dropDetail(callId)
+      }
+    }
+    // Pending asks cannot settle after disposal; drop them so the bounded maps do not hold
+    // a dead session until unrelated traffic pushes them out.
+    const ownedBy = (ask: PendingAsk): boolean =>
+      ask.session === session || (sessionId !== undefined && ask.sessionId === sessionId)
+    for (const [callId, ask] of this.byCall) if (ownedBy(ask)) this.byCall.delete(callId)
+    for (const [requestId, ask] of this.byRequest) if (ownedBy(ask)) this.byRequest.delete(requestId)
+  }
+
+  /** Drop one cached preview and keep the byte total in sync. */
+  private dropDetail(callId: string): void {
+    const cached = this.details.get(callId)
+    if (cached === undefined) return
+    this.details.delete(callId)
+    this.detailBytes -= cached.weight
+  }
+
+  /**
+   * Evict least-recently-used previews until both global budgets hold.
+   * @param keep - the preview just written; never evicted as the last remaining entry, so
+   *   even a preview larger than the whole byte budget is still readable once.
+   */
+  private trimDetails(keep: string): void {
+    while (this.details.size > PREVIEW_CACHE_ENTRY_CAP || this.detailBytes > PREVIEW_CACHE_BYTE_CAP) {
+      const oldest = this.details.keys().next().value as string | undefined
+      if (oldest === undefined) return
+      if (oldest === keep && this.details.size === 1) return
+      this.dropDetail(oldest)
+    }
   }
 
   /** Append one entry to a session's trail. */
@@ -269,6 +420,7 @@ export class SessionLedger {
     outcome: AuditOutcome = 'asked',
     callId?: string,
     files?: readonly string[],
+    reason?: string,
   ): AuditEntry | undefined {
     const sessionId = idOf(session)
     if (sessionId === undefined) return undefined
@@ -279,10 +431,22 @@ export class SessionLedger {
       outcome,
       ...(callId === undefined ? {} : { callId }),
       ...(files === undefined || files.length === 0 ? {} : { files: [...files] }),
+      ...(reason === undefined ? {} : { reason }),
     }
+    // Status resolves the live session by id; any gated call is enough to remember it, not
+    // only a grant. Without this the panel could never report a degraded live session.
+    this.rememberSession(sessionId, session)
     const trail = this.audit.get(sessionId) ?? []
     trail.push(entry)
-    if (trail.length > MAX_ENTRIES) trail.splice(0, trail.length - MAX_ENTRIES)
+    if (trail.length > AUDIT_ENTRY_CAP) {
+      // The preview lives as long as the trail row that opens it: releasing the entry and
+      // keeping the diff would leak memory, keeping the entry without the diff would make
+      // the audit tab promise a diff it cannot show.
+      const evicted = trail.splice(0, trail.length - AUDIT_ENTRY_CAP)
+      for (const dropped of evicted) {
+        if (dropped.callId !== undefined) this.dropDetail(dropped.callId)
+      }
+    }
     this.audit.set(sessionId, trail)
     return entry
   }

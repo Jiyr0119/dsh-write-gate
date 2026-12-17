@@ -167,6 +167,36 @@ describe('planGate', () => {
     expect(planGate({ tool: 'apply_patch', args: { input: patch }, policy: policy({ allowPaths: ['docs/**'] }), canAsk: true })).not.toBeNull()
   })
 
+  it('gates a patch whose indented allowlisted header hides a second file', () => {
+    // Reproduction of the fail-open: the gate saw only the allowlisted `docs/a.md`, so the
+    // whole patch was let through, while the platform's parser accepts the indented second
+    // `*** Add File:` header after an add and would write `src/evil.ts` too.
+    const patch = [
+      '*** Begin Patch',
+      '*** Add File: docs/a.md',
+      '+x',
+      '  *** Add File: src/evil.ts',
+      '+y',
+      '*** End Patch',
+    ].join('\n')
+    const plan = planGate({ tool: 'apply_patch', args: { input: patch }, policy: policy({ allowPaths: ['docs/**'] }), canAsk: true })
+    expect(plan).not.toBeNull()
+    expect(plan?.files).toEqual(['docs/a.md', 'src/evil.ts'])
+  })
+
+  it('lets an indented allowlisted first header through, like the platform does', () => {
+    const patch = ['*** Begin Patch', '  *** Update File: docs/a.md', '@@', '-x', '+y', '*** End Patch'].join('\n')
+    expect(planGate({ tool: 'apply_patch', args: { input: patch }, policy: policy({ allowPaths: ['docs/**'] }), canAsk: true })).toBeNull()
+  })
+
+  it('keeps asking when no header can be attributed to a path, even if the allowlist is wide', () => {
+    // Fail-safe direction: a patch this gate cannot attribute must never be auto-allowed.
+    const unattributable = ['*** Begin Patch', '*** Update File:src/a.ts', '@@', '-x', '+y', '*** End Patch'].join('\n')
+    expect(planGate({ tool: 'apply_patch', args: { input: unattributable }, policy: policy({ allowPaths: ['**'] }), canAsk: true })).not.toBeNull()
+    expect(planGate({ tool: 'apply_patch', args: { input: '' }, policy: policy({ allowPaths: ['**'] }), canAsk: true })).not.toBeNull()
+    expect(planGate({ tool: 'apply_patch', args: {}, policy: policy({ allowPaths: ['**'] }), canAsk: true })).not.toBeNull()
+  })
+
   it('gates apply_patch without a file_path', () => {
     const plan = planGate({ tool: 'apply_patch', args: { input: '*** Begin Patch' }, policy: policy(), canAsk: true })
     expect(plan?.reason).toBe('write-gate: apply_patch')

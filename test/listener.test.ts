@@ -228,7 +228,7 @@ describe('installGate / one-line title', () => {
     expect(decision.displayReason?.zh).toBe('写入 a.ts · +1 −1')
   })
 
-  it('marks truncated counters as a floor', async () => {
+  it('states truncation in words instead of a bare ≥ symbol', async () => {
     const services = {
       workingDirectory: { ensure: () => Promise.resolve('/repo') },
       fs: {
@@ -240,7 +240,31 @@ describe('installGate / one-line title', () => {
     const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, detailChars: 400 }, services })
     const content = Array.from({ length: 40 }, (_, index) => `rewritten ${String(index)} with a longer body`).join('\n')
     const decision = await gate({ callId: 'trunc-1', name: 'write', arguments: { file_path: 'a.ts', content }, agent: { session: { id: 's-trunc' } } }, allow)
-    expect(decision.displayReason?.en).toContain('≥')
+    expect(decision.displayReason?.en).not.toContain('≥')
+    expect(decision.displayReason?.en).toContain('at least')
+    expect(decision.displayReason?.en).toContain('preview cut')
+  })
+
+  it('reports how many of a truncated patch files the diff still shows', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, detailChars: 400 } })
+    const long = Array.from({ length: 8 }, (_, index) => `-${String(index)} ${'x'.repeat(80)}`)
+    const patch = [
+      '*** Begin Patch',
+      '*** Update File: a.ts',
+      '@@',
+      ...long,
+      '*** Update File: b.ts',
+      '@@',
+      '-b',
+      '+B',
+      '*** End Patch',
+    ].join('\n')
+    const decision = await gate({ callId: 'trunc-patch', name: 'apply_patch', arguments: { input: patch }, agent: { session: { id: 's-patch-trunc' } } }, allow)
+    // The budget cut the body inside the first file, so only 1 of the 2 touched files is shown.
+    expect(decision.displayReason?.en).toContain('Patch 2 files (1 shown)')
+    expect(decision.displayReason?.en).toContain('preview cut')
+    expect(decision.displayReason?.en).toContain('at least')
+    expect(decision.displayReason?.zh).toContain('补丁 2 个文件(已显示 1 个)')
   })
 })
 
@@ -321,5 +345,84 @@ describe('installGate / remembered approvals', () => {
     settle(gate, 'allowed-once')
     const other = { ...call, callId: 'c3', agent: { session: { id: 's-other' } } }
     expect((await gate(other, allow)).kind).toBe('ask')
+  })
+})
+
+describe('installGate / session lifecycle', () => {
+  it('releases a disposed session trail, preview and grants', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true } })
+    const session = { id: 's-disposed' }
+    const call = { callId: 'd1', name: 'write', arguments: { file_path: 'a.ts', content: 'x\n' }, agent: { session } }
+    expect((await gate(call, allow)).kind).toBe('ask')
+    gate.emit('session/event', session, { type: 'approval/asked', data: { id: 'r1', callId: 'd1' } })
+    gate.emit('session/event', session, { type: 'approval/decided', data: { id: 'r1', outcome: 'allowed-once' } })
+    expect(gate.ledger.entries('s-disposed')).toHaveLength(1)
+    expect(gate.ledger.detail('d1')).toBeDefined()
+    expect(gate.ledger.grantsOf('s-disposed')).toHaveLength(1)
+
+    // `session/disposed` is the platform's "this session left the store" feed; the ledger
+    // must drop the session's memory instead of keeping it until the process exits.
+    gate.emit('session/disposed', session)
+    expect(gate.ledger.entries('s-disposed')).toEqual([])
+    expect(gate.ledger.detail('d1')).toBeUndefined()
+    expect(gate.ledger.grantsOf('s-disposed')).toEqual([])
+  })
+})
+
+describe('installGate / degraded and fail-closed', () => {
+  it('allows structurally and records that nobody was asked when no approval service exists', async () => {
+    const gate = mount({ config: { enabled: true } })
+    const decision = await gate(call, allow)
+    expect(decision.kind).toBe('allow')
+    const [row] = gate.ledger.entries('s1')
+    expect(row?.outcome).toBe('allowed-degraded')
+    expect(row?.reason).toContain('no approval service')
+  })
+
+  it('records a degraded allow when the session policy is never', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'never' }, config: { enabled: true } })
+    expect((await gate(call, allow)).kind).toBe('allow')
+    const [row] = gate.ledger.entries('s1')
+    expect(row?.outcome).toBe('allowed-degraded')
+    expect(row?.reason).toContain('"never"')
+  })
+
+  it('fails closed when reading the approval policy throws', async () => {
+    const broken = {
+      config: { policy: 'ask' as const },
+      overrideOf: (): 'ask' => {
+        throw new Error('approval service unavailable')
+      },
+    }
+    const next = vi.fn(allow)
+    const gate = mount({ approval: broken, config: { enabled: true } })
+    const decision = await gate({ ...call, callId: 'refused-1' }, next)
+    // The tool body must never run: no write happens when the gate cannot read the policy.
+    expect(next).not.toHaveBeenCalled()
+    expect(decision.kind).toBe('deny')
+    expect(decision.reason).toContain('approval policy unreadable')
+    expect(decision.displayReason?.en).toContain('refused')
+    expect(decision.displayReason?.zh).toContain('已拒绝')
+    const [row] = gate.ledger.entries('s1')
+    expect(row?.outcome).toBe('unavailable')
+    expect(row?.reason).toContain('could not be read')
+  })
+
+  it('does not fail closed for an ungated tool or a disabled gate', async () => {
+    const broken = { overrideOf: () => { throw new Error('unavailable') } }
+    const read = { name: 'read', arguments: { file_path: 'a.md' }, agent: { session: { id: 's1' } } }
+    const next = vi.fn(allow)
+    expect((await mount({ approval: broken, config: { enabled: true } })(read, next)).kind).toBe('allow')
+    expect(next).toHaveBeenCalledOnce()
+    const disabledNext = vi.fn(allow)
+    expect((await mount({ approval: broken, config: { enabled: false } })(call, disabledNext)).kind).toBe('allow')
+    expect(disabledNext).toHaveBeenCalledOnce()
+  })
+
+  it('stays structural (allow, no audit row) when there is no session to attribute', async () => {
+    const gate = mount({ config: { enabled: true } })
+    const headless = { name: 'write', arguments: { file_path: 'a.ts', content: 'x' } }
+    expect((await gate(headless, allow)).kind).toBe('allow')
+    expect(gate.ledger.entries('s1')).toEqual([])
   })
 })

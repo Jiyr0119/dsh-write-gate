@@ -51,11 +51,11 @@ const plugin = loaded.factory(requireStub)
 if (typeof plugin?.apply !== 'function') throw new Error('client bundle does not export apply()')
 if (!Array.isArray(plugin?.inject)) throw new Error('client bundle must declare its injected services')
 
-const surfaces = []
+const registrations = []
 const slots = {
   inject: (_name, fn) => fn(),
   register: (options) => {
-    surfaces.push(`${options.name}:${String(options.key)}`)
+    registrations.push(options)
     return () => undefined
   },
 }
@@ -90,15 +90,18 @@ const configForms = {
   },
 }
 
+/** Cordis injection callbacks receive a scope that carries the caller's `effect`. */
+const runEffect = (fn) => fn()
+const scopeOf = (services) => ({ ...services, effect: runEffect })
 const ctx = {
   get: (name) => (name === 'slots' ? slots : undefined),
-  effect: (fn) => fn(),
+  effect: runEffect,
   inject: (dependencies, callback) => {
-    if (dependencies.includes('configForms')) return callback({ configForms })
-    if (dependencies.includes('sidebarRightTabs')) return callback({ sidebarRightTabs })
-    if (dependencies.includes('remote')) return callback({ remote })
-    if (dependencies.includes('uiSession')) return callback({})
-    return callback({})
+    if (dependencies.includes('configForms')) return callback(scopeOf({ configForms }))
+    if (dependencies.includes('sidebarRightTabs')) return callback(scopeOf({ sidebarRightTabs }))
+    if (dependencies.includes('remote')) return callback(scopeOf({ remote }))
+    if (dependencies.includes('uiSession')) return callback(scopeOf({}))
+    return callback(scopeOf({}))
   },
 }
 
@@ -109,13 +112,39 @@ if (tabDefinition === null) throw new Error('no right-sidebar tab was registered
 if (tabDefinition.id !== 'write-gate-audit' || tabDefinition.kind !== 'write-gate') {
   throw new Error(`unexpected tab definition: ${JSON.stringify(tabDefinition)}`)
 }
-for (const surface of [
-  'sidebar.right.pane.tab:write-gate-audit',
-  'sidebar.right.pane.tab.title:write-gate-audit',
-  'conversation.approval.detail:write-gate-audit',
-  `plugins.row.config:${expectedId}#write-gate`,
+const registrationOf = (name) => registrations.find((options) => options.name === name)
+// Plugin-owned keyed cells: the keys are ours (the platform never dispatches them to anyone
+// else) and the explicit priority states that these entries neither shadow nor collide.
+for (const [name, key] of [
+  ['sidebar.right.pane.tab', 'write-gate-audit'],
+  ['sidebar.right.pane.tab.title', 'write-gate-audit'],
+  ['plugins.row.config', `${expectedId}#write-gate`],
 ]) {
-  if (!surfaces.includes(surface)) throw new Error(`missing slot registration: ${surface}`)
+  const registration = registrationOf(name)
+  if (registration === undefined) throw new Error(`missing slot registration: ${name}`)
+  if (registration.key !== key) throw new Error(`${name} must register key ${key}, got ${String(registration.key)}`)
+  if (registration.priority !== 0) throw new Error(`${name} must state its own-cell priority 0, got ${String(registration.priority)}`)
+}
+// The approval-detail slot is `single` and the platform registers its own occupant at the
+// default priority 0: a same-priority second registration crashes web boot in one of the two
+// bundle orders. The built bundle must therefore carry a negative priority (lowest renders).
+const detailRegistration = registrationOf('conversation.approval.detail')
+if (detailRegistration === undefined) throw new Error('missing conversation.approval.detail registration')
+// A `single` slot ignores `key`; carrying one would read as if the cell were keyed.
+if (detailRegistration.key !== undefined) throw new Error('conversation.approval.detail is single and must not carry a key')
+if (typeof detailRegistration.priority !== 'number' || detailRegistration.priority >= 0) {
+  throw new Error(`approval detail must register below the platform's priority 0, got ${String(detailRegistration.priority)}`)
+}
+// The declaring packages must be ordered ahead of this bundle for the code that declares the
+// slots we fill (approval detail factory, Plugins page) to be available.
+for (const owner of [
+  '@deepseek-ai/dsh-client-ui-approval',
+  '@deepseek-ai/dsh-client-ui-plugin-manager',
+  '@deepseek-ai/dsh-client-ui-sidebar-right',
+]) {
+  if (!(manifest.dsh?.client?.inject ?? []).includes(owner)) {
+    throw new Error(`dsh.client.inject must declare the slot owner ${owner}`)
+  }
 }
 if (contribution === null) throw new Error('no Remote contribution was mounted')
 const methods = contribution.descriptors.map((descriptor) => descriptor.method).sort()
@@ -171,9 +200,27 @@ const statusPayload = statusDescriptor.result.create().parse({
   policy: 'ask',
   canPrompt: true,
   grants: [{ tool: 'write', path: 'a.ts' }],
+  degraded: false,
 })
 if (statusPayload.canPrompt !== true || statusPayload.grants?.[0]?.path !== 'a.ts') {
   throw new Error('status codec did not parse the diagnostic payload')
+}
+if (statusPayload.degraded !== false) throw new Error('status codec did not parse the degraded flag')
+const degradedStatus = statusDescriptor.result.create().parse({
+  enabled: true,
+  tools: ['write'],
+  allowPaths: [],
+  previewChars: 400,
+  detailChars: 4000,
+  rememberApprovals: false,
+  policy: 'never',
+  canPrompt: false,
+  grants: [],
+  degraded: true,
+  degradedReason: 'no-approval-seat',
+})
+if (degradedStatus.degraded !== true || degradedStatus.degradedReason !== 'no-approval-seat') {
+  throw new Error('status codec dropped the degraded reason')
 }
 const revokeDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'revoke')
 const revokePayload = revokeDescriptor.result.create().parse({ removed: true, grants: [] })

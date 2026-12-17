@@ -21,14 +21,26 @@ if (typeof installGate !== 'function') throw new Error('lib/index.js does not ex
 const next = async () => ({ kind: 'allow' })
 const agent = { session: { id: 'stub' } }
 
-/** Stub Cordis context: only `get`, `on` and `effect` are touched by the gate. */
-function stubContext(policy = 'ask', services = {}) {
+/**
+ * Stub Cordis context: only `get`, `on` and `effect` are touched by the gate.
+ * `seam` selects a healthy approval seat, no seat at all, or a seat whose policy read throws.
+ */
+function stubContext(policy = 'ask', services = {}, seam = 'ok') {
   const handlers = new Map()
   const ctx = {
-    get: (name) =>
-      name === 'approval'
-        ? { request: async () => 'rejected', overrideOf: () => policy }
-        : services[name],
+    get: (name) => {
+      if (name !== 'approval') return services[name]
+      if (seam === 'missing') return undefined
+      if (seam === 'throwing') {
+        return {
+          config: { policy: 'ask' },
+          overrideOf() {
+            throw new Error('approval service unavailable')
+          },
+        }
+      }
+      return { request: async () => 'rejected', overrideOf: () => policy }
+    },
     on: (event, fn) => {
       const list = handlers.get(event) ?? []
       list.push(fn)
@@ -44,8 +56,8 @@ function stubContext(policy = 'ask', services = {}) {
   return { ctx, handlers }
 }
 
-function mount(config, policy = 'ask', services = {}) {
-  const { ctx, handlers } = stubContext(policy, services)
+function mount(config, policy = 'ask', services = {}, seam = 'ok') {
+  const { ctx, handlers } = stubContext(policy, services, seam)
   const ledger = installGate(ctx, config)
   const [listener] = handlers.get('tools/pre-execute') ?? []
   if (listener === undefined) throw new Error('installGate() did not register a tools/pre-execute listener')
@@ -142,6 +154,53 @@ const patchAllowed = await mount({ enabled: true, allowPaths: ['docs/**'] })(
   next,
 )
 if (patchAllowed.kind !== 'allow') throw new Error('a patch confined to an allowlisted path must pass through')
+
+const patchIndented = await mount({ enabled: true, allowPaths: ['docs/**'] })(
+  { name: 'apply_patch', arguments: { input: '*** Begin Patch\n  *** Update File: docs/a.md\n@@\n-x\n+y\n*** End Patch' }, agent },
+  next,
+)
+if (patchIndented.kind !== 'allow') throw new Error('an indented allowlisted patch header must be read like the platform reads it')
+
+const patchHidden = await mount({ enabled: true, allowPaths: ['docs/**'] })(
+  {
+    name: 'apply_patch',
+    arguments: { input: '*** Begin Patch\n*** Add File: docs/a.md\n+x\n  *** Add File: src/evil.ts\n+y\n*** End Patch' },
+    agent,
+  },
+  next,
+)
+if (patchHidden.kind !== 'ask') {
+  throw new Error('an indented patch header the platform accepts must not hide a non-allowlisted path behind an allowlisted one')
+}
+
+// P0-1 structural: with no approval seat the write still passes, but a degraded audit row
+// must record that nobody was asked instead of looking like an ordinary allowed call.
+const noSeam = mount({ enabled: true }, 'ask', {}, 'missing')
+const noSeamDecision = await noSeam(
+  { callId: 'smoke-degraded', name: 'write', arguments: { file_path: 'degraded.ts', content: 'x\n' }, agent },
+  next,
+)
+if (noSeamDecision.kind !== 'allow') throw new Error('a missing approval seat must stay structural (allow)')
+const degradedRow = noSeam.ledger.entries('stub').find((entry) => entry.callId === 'smoke-degraded')
+if (degradedRow?.outcome !== 'allowed-degraded' || !String(degradedRow.reason).includes('no approval service')) {
+  throw new Error('a degraded allow must leave an audit row naming the missing approval seat')
+}
+
+// P0-1 runtime: an unreadable approval policy must fail closed; the tool body never runs.
+let refusedWrites = 0
+const throwing = mount({ enabled: true }, 'ask', {}, 'throwing')
+const refused = await throwing(
+  { callId: 'smoke-refused', name: 'write', arguments: { file_path: 'refused.ts', content: 'x\n' }, agent },
+  async () => {
+    refusedWrites += 1
+    return { kind: 'allow' }
+  },
+)
+if (refused.kind !== 'deny') throw new Error('an unreadable approval policy must fail closed')
+if (!text(refused).includes('refused')) throw new Error('the fail-closed refusal must carry localized text')
+if (refusedWrites !== 0) throw new Error('a refused write must never reach the tool body')
+const refusedRow = throwing.ledger.entries('stub').find((entry) => entry.callId === 'smoke-refused')
+if (refusedRow?.outcome !== 'unavailable') throw new Error('a fail-closed refusal must leave an audit row')
 
 const rememberGate = mount({ enabled: true, rememberApprovals: true })
 const rememberedCall = { callId: 'smoke-1', name: 'write', arguments: { file_path: 'remember.ts', content: 'x\n' }, agent }

@@ -9,23 +9,37 @@
  *
  * @module @jiyr0119/dsh-write-gate/client/panel
  */
-import { useCallback, useEffect, useState } from 'react'
-import type { AuditEntry, StatusPayload } from '../shared'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { AUDIT_ENTRY_CAP } from '../shared'
+import type { AuditEntry, DegradedReason, GrantView, StatusPayload } from '../shared'
 import { ApprovalDetail } from './approval-detail'
+import { auditExportName, buildAuditExport, collectPreviews } from './audit-export'
+import { PANEL_ERRORS_NONE, clearError, reportError } from './panel-errors'
+import type { PanelErrors } from './panel-errors'
 import { gateFace } from './remote'
-import { outcomeTone } from './ui'
+import { entryKey, fill, outcomeTone } from './ui'
 
 /** How often the open tab re-reads the trail; the Host keeps it in memory only. */
 const REFRESH_MS = 2000
-
-/** Entries kept per session by the Host; the tab says so when it is looking at a full page. */
-const ENTRY_CAP = 200
 
 /** Format one timestamp as a short wall clock. */
 function clock(at: number): string {
   const date = new Date(at)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+/** Hand one JSON payload to the browser's download path. */
+function downloadJson(name: string, payload: unknown): void {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => {
+    URL.revokeObjectURL(url)
+  }, 1000)
 }
 
 /** Props handed in by the tab body slot. */
@@ -37,10 +51,18 @@ export interface PanelProps {
 }
 
 /** Title, explanation and tone of the status block. */
-interface StatusLine {
-  readonly tone: 'ready' | 'warn' | 'off'
+export interface StatusLine {
+  readonly tone: 'ready' | 'warn' | 'off' | 'degraded'
   readonly title: string
   readonly note: string
+}
+
+/** Locale key per degraded reason, so the banner never falls back to the idle copy. */
+const DEGRADED_NOTES: Readonly<Record<DegradedReason, string>> = {
+  'no-approval-seat': 'status.degradedNoSeatNote',
+  'no-agent': 'status.degradedNoAgentNote',
+  'policy-never': 'status.degradedNeverNote',
+  'policy-error': 'status.degradedErrorNote',
 }
 
 /**
@@ -48,12 +70,80 @@ interface StatusLine {
  * @param status - gate state for the session.
  * @param t - locale lookup.
  */
-function statusLine(status: StatusPayload | null, t: (key: string) => string): StatusLine {
+export function statusLine(status: StatusPayload | null, t: (key: string) => string): StatusLine {
   if (status === null) return { tone: 'off', title: t('status.unknownTitle'), note: '' }
   if (!status.enabled) return { tone: 'off', title: t('status.disabledTitle'), note: t('status.disabledNote') }
+  // Degraded is its own state: the gate is on, but this session cannot show a prompt. It must
+  // never borrow the idle copy ("state is confirmed on the next write").
+  if (status.degraded) {
+    const key = status.degradedReason === undefined ? 'status.degradedNoSeatNote' : DEGRADED_NOTES[status.degradedReason]
+    return { tone: 'degraded', title: t('status.degradedTitle'), note: t(key) }
+  }
   if (status.policy === 'never') return { tone: 'warn', title: t('status.neverTitle'), note: t('status.neverNote') }
   if (!status.canPrompt) return { tone: 'off', title: t('status.idleTitle'), note: t('status.idleNote') }
   return { tone: 'ready', title: t('status.readyTitle'), note: t('status.readyNote') }
+}
+
+/**
+ * The one-line status block. Exported so the degraded state's rendered DOM (a distinct
+ * `wg-tone-degraded` block, not the idle copy) can be asserted without a browser.
+ * @param props - the line computed by {@link statusLine}.
+ */
+export function StatusBlock({ line }: { readonly line: StatusLine }) {
+  return (
+    <div className={`wg-status wg-tone-${line.tone}`} role="status">
+      <span className="wg-dot" aria-hidden="true" />
+      <div>
+        <div className="wg-status-title">{line.title}</div>
+        {line.note === '' ? null : <div className="wg-status-note">{line.note}</div>}
+      </div>
+    </div>
+  )
+}
+
+/** Props of {@link GrantList}. */
+export interface GrantListProps {
+  /** Grants the session currently holds. */
+  readonly grants: readonly GrantView[]
+  /** Locale lookup. */
+  readonly t: (key: string) => string
+  /** Drop one grant. */
+  readonly onRevoke: (grant: GrantView) => void
+}
+
+/**
+ * The session's remembered grants, each with a revoke control.
+ *
+ * The revoke button is icon-free text, so it carries the tool and path in its accessible
+ * name: several rows otherwise expose the same "Revoke" label.
+ * @param props - grants, locale lookup and the revoke callback.
+ */
+export function GrantList({ grants, t, onRevoke }: GrantListProps) {
+  if (grants.length === 0) return null
+  return (
+    <div className="wg-grants">
+      <div className="wg-label">
+        <span>{t('tab.grants')}</span>
+        <span className="wg-label-count">{grants.length}</span>
+      </div>
+      {grants.map((grant) => (
+        <div key={`${grant.tool}\u0000${grant.path}`} className="wg-grant">
+          <span className="wg-tool">{grant.tool}</span>
+          <span className="wg-path" title={grant.path}>
+            {grant.path}
+          </span>
+          <button
+            type="button"
+            className="wg-ghost"
+            aria-label={`${t('tab.revoke')} ${grant.tool} ${grant.path}`}
+            onClick={() => { onRevoke(grant) }}
+          >
+            {t('tab.revoke')}
+          </button>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 /** Refresh icon. */
@@ -77,6 +167,69 @@ function DownloadIcon() {
   )
 }
 
+/** Props of the message strip under the header. */
+export interface PanelMessagesProps {
+  /** Failures, split by source so a poll cannot wipe an export failure. */
+  readonly errors: PanelErrors
+  /** Whether an export is running. */
+  readonly exporting: boolean
+  /** Unique calls fetched / total while an export runs; `null` before the first response. */
+  readonly progress: { readonly done: number; readonly total: number } | null
+  /** Last successful export summary. */
+  readonly notice: string | null
+  /** Locale lookup. */
+  readonly t: (key: string) => string
+  /** Abort the running export. */
+  readonly onCancel?: () => void
+}
+
+/**
+ * The tab's message strip: read/export failures as alerts, then export progress or result.
+ *
+ * Kept as a pure component so the rendered output — in particular that an export failure is
+ * its own alert, outside the polled read state — can be asserted without a browser. The live
+ * region is always mounted, so screen readers hear text *updates* rather than a newly
+ * inserted node being missed.
+ * @param props - error slots, export state, progress and locale lookup.
+ */
+export function PanelMessages({ errors, exporting, progress, notice, t, onCancel }: PanelMessagesProps) {
+  const liveText = exporting
+    ? progress === null ? t('tab.exporting') : fill(t('tab.exportProgress'), { done: progress.done, total: progress.total })
+    : notice ?? ''
+  return (
+    <>
+      <div className="wg-sr-only" role="status" aria-live="polite">
+        {liveText}
+      </div>
+      {errors.load === null ? null : (
+        <p className="wg-msg wg-msg-bad" role="alert">
+          {errors.load}
+        </p>
+      )}
+      {errors.export === null ? null : (
+        <p className="wg-msg wg-msg-bad" role="alert">
+          {errors.export}
+        </p>
+      )}
+      {errors.action === null ? null : (
+        <p className="wg-msg wg-msg-bad" role="alert">
+          {errors.action}
+        </p>
+      )}
+      {exporting ? (
+        <p className="wg-msg wg-exporting">
+          <span>{liveText}</span>
+          {onCancel === undefined ? null : (
+            <button type="button" className="wg-ghost" onClick={onCancel}>
+              {t('tab.cancelExport')}
+            </button>
+          )}
+        </p>
+      ) : notice === null ? null : <p className="wg-msg">{notice}</p>}
+    </>
+  )
+}
+
 /**
  * Render the audit trail for one session.
  * @param props - session id and locale lookup.
@@ -84,26 +237,32 @@ function DownloadIcon() {
 export function Panel({ sessionId, t }: PanelProps) {
   const [entries, setEntries] = useState<readonly AuditEntry[] | null>(null)
   const [status, setStatus] = useState<StatusPayload | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [errors, setErrors] = useState<PanelErrors>(PANEL_ERRORS_NONE)
   const [open, setOpen] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  /** Aborts the running export; a cancelled export downloads nothing and reports no error. */
+  const exportAbort = useRef<AbortController | null>(null)
 
   const load = useCallback(() => {
     const api = gateFace()
     if (api === null) {
-      setError(t('tab.noRemote'))
+      setErrors((current) => reportError(current, 'load', t('tab.noRemote')))
       return
     }
     if (sessionId === undefined || sessionId === '') {
-      setError(t('tab.noSession'))
+      setErrors((current) => reportError(current, 'load', t('tab.noSession')))
       return
     }
-    setError(null)
+    // Only the read slot: a poll must never hide an export failure the user has not seen.
+    setErrors((current) => clearError(current, 'load'))
     void api.audit({ sessionId }).then(
       (result) => {
         if (result.ok) setEntries(result.value.entries)
-        else setError(result.error?.message ?? t('tab.error'))
+        else setErrors((current) => reportError(current, 'load', result.error?.message ?? t('tab.error')))
       },
-      (failure: unknown) => setError(String((failure as Error)?.message ?? failure)),
+      (failure: unknown) => setErrors((current) => reportError(current, 'load', String((failure as Error)?.message ?? failure))),
     )
     void api.status({ sessionId }).then(
       (result) => {
@@ -127,50 +286,107 @@ export function Panel({ sessionId, t }: PanelProps) {
     }
   }, [load])
 
+  // Switching sessions must not carry the previous session's export result, failure or open
+  // row into the new trail. Only a session change resets them; the 2s poll never does.
+  useEffect(() => {
+    setNotice(null)
+    setOpen(null)
+    setProgress(null)
+    setErrors((current) => ({ ...PANEL_ERRORS_NONE, load: current.load }))
+  }, [sessionId])
+
   /** Drop one remembered grant, then adopt the Host's remaining list. */
   const revoke = (grant: { tool: string; path: string }): void => {
     const api = gateFace()
     if (api === null || sessionId === undefined) return
+    // A revoke failure gets its own slot: the poll must not clear what the user just did.
+    setErrors((current) => clearError(current, 'action'))
     void api.revoke({ sessionId, tool: grant.tool, path: grant.path }).then(
       (result) => {
         if (!result.ok) {
-          setError(result.error?.message ?? t('tab.error'))
+          setErrors((current) => reportError(current, 'action', result.error?.message ?? t('tab.actionFailed')))
           return
         }
         setStatus((current) => (current === null ? current : { ...current, grants: result.value.grants }))
       },
-      (failure: unknown) => setError(String((failure as Error)?.message ?? failure)),
+      (failure: unknown) =>
+        setErrors((current) => reportError(current, 'action', String((failure as Error)?.message ?? failure))),
     )
   }
 
-  /** Download the trail: memory is all the Host keeps, so this is the only durable copy. */
+  /** Stop the running export; the collected previews are discarded. */
+  const cancelExport = (): void => {
+    exportAbort.current?.abort()
+  }
+
+  /**
+   * Download the trail: memory is all the Host keeps, so this is the only durable copy.
+   * The captured diffs travel with it — an evidence file that says "this path was written"
+   * but not "this is what changed" is not evidence. Previews are fetched a few at a time;
+   * one that cannot be read leaves its entry in the export instead of failing the file.
+   */
   const exportTrail = (): void => {
-    if (entries === null || typeof document === 'undefined') return
-    const payload = {
-      sessionId,
-      exportedAt: new Date().toISOString(),
-      entries: [...entries].reverse(),
+    // `aria-disabled` keeps the button focusable, so the guard has to hold for real: an empty
+    // trail must not export an empty evidence file.
+    if (entries === null || entries.length === 0 || typeof document === 'undefined' || exporting) return
+    const api = gateFace()
+    if (api === null) {
+      setErrors((current) => reportError(current, 'export', t('tab.noRemote')))
+      return
     }
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `write-gate-audit-${String(sessionId ?? 'session').slice(0, 8)}.json`
-    link.click()
-    setTimeout(() => {
-      URL.revokeObjectURL(url)
-    }, 1000)
+    if (sessionId === undefined || sessionId === '') {
+      setErrors((current) => reportError(current, 'export', t('tab.noSession')))
+      return
+    }
+    setExporting(true)
+    setNotice(null)
+    setProgress(null)
+    const controller = new AbortController()
+    exportAbort.current = controller
+    // Starting a new export is what clears the previous failure; polling never does.
+    setErrors((current) => clearError(current, 'export'))
+    void collectPreviews(entries, async (callId) => {
+      const result = await api.detail({ callId })
+      return result.ok ? result.value : null
+    }, 4, {
+      signal: controller.signal,
+      onProgress: (done, total) => setProgress({ done, total }),
+    })
+      .then((previews) => {
+        if (controller.signal.aborted) {
+          setNotice(t('tab.exportCancelled'))
+          return
+        }
+        const at = new Date()
+        const payload = buildAuditExport({ sessionId, entries, previews, exportedAt: at.toISOString() })
+        downloadJson(auditExportName(sessionId, at), payload)
+        setNotice(fill(t('tab.exported'), { entries: payload.stats.entries, previews: payload.stats.previews }))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setErrors((current) => reportError(current, 'export', t('tab.exportFailed')))
+      })
+      .finally(() => {
+        if (exportAbort.current === controller) exportAbort.current = null
+        setProgress(null)
+        setExporting(false)
+      })
   }
 
   const line = statusLine(status, t)
   const grants = status?.grants ?? []
   const empty = entries !== null && entries.length === 0
   const newestFirst = entries === null ? [] : [...entries].reverse()
+  const exportUnavailable = entries === null || entries.length === 0 || exporting
+  const exportHint = exporting
+    ? t('tab.exporting')
+    : entries === null
+      ? t('tab.export')
+      : fill(t('tab.exportHint'), { entries: entries.length })
 
   return (
     <div className="wg-panel">
       <header className="wg-head">
-        <h2 className="wg-title">{t('tab.title')}</h2>
+        <h2 className="wg-title">{t('tab.auditHeading')}</h2>
         <div className="wg-actions">
           <button type="button" className="wg-icon" onClick={load} title={t('tab.refresh')} aria-label={t('tab.refresh')}>
             <RefreshIcon />
@@ -179,48 +395,29 @@ export function Panel({ sessionId, t }: PanelProps) {
             type="button"
             className="wg-icon"
             onClick={exportTrail}
-            disabled={entries === null || entries.length === 0}
-            title={t('tab.export')}
-            aria-label={t('tab.export')}
+            aria-disabled={exportUnavailable}
+            title={exportHint}
+            aria-label={exportHint}
+            aria-busy={exporting}
           >
             <DownloadIcon />
           </button>
         </div>
       </header>
 
-      <div className={`wg-status wg-tone-${line.tone}`} role="status">
-        <span className="wg-dot" aria-hidden="true" />
-        <div>
-          <div className="wg-status-title">{line.title}</div>
-          {line.note === '' ? null : <div className="wg-status-note">{line.note}</div>}
-        </div>
-      </div>
+      <StatusBlock line={line} />
 
-      {grants.length === 0 ? null : (
-        <div className="wg-grants">
-          <div className="wg-label">
-            <span>{t('tab.grants')}</span>
-            <span className="wg-label-count">{grants.length}</span>
-          </div>
-          {grants.map((grant) => (
-            <div key={`${grant.tool}\u0000${grant.path}`} className="wg-grant">
-              <span className="wg-tool">{grant.tool}</span>
-              <span className="wg-path" title={grant.path}>
-                {grant.path}
-              </span>
-              <button type="button" className="wg-ghost" onClick={() => { revoke(grant) }}>
-                {t('tab.revoke')}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <GrantList grants={grants} t={t} onRevoke={revoke} />
 
-      {error !== null ? <p className="wg-msg wg-msg-bad">{error}</p> : null}
+      <PanelMessages errors={errors} exporting={exporting} progress={progress} notice={notice} t={t} onCancel={cancelExport} />
 
-      {entries === null && error === null ? <p className="wg-msg">…</p> : null}
+      {entries === null && errors.load === null ? (
+        <p className="wg-msg" role="status">
+          {t('tab.loading')}
+        </p>
+      ) : null}
 
-      {empty && error === null ? (
+      {empty && errors.load === null ? (
         <div className="wg-empty">
           <div className="wg-empty-title">{t('tab.emptyTitle')}</div>
           <div className="wg-empty-note">{t('tab.emptyNote')}</div>
@@ -235,9 +432,12 @@ export function Panel({ sessionId, t }: PanelProps) {
           </div>
           <ul className="wg-list">
             {newestFirst.map((entry, index) => {
-              const key = `${String(entry.at)}-${entry.callId ?? String(index)}`
+              // Keyed by call id, not by `at`: settling an ask rewrites the time and must
+              // not remount the row (which would drop focus from an open row).
+              const key = entryKey(entry, index)
               const expandable = entry.callId !== undefined && entry.callId !== ''
               const expanded = expandable && open === entry.callId
+              const detailId = entry.callId === undefined ? undefined : `wg-detail-${entry.callId}`
               const label = entry.files === undefined || entry.files.length === 0 ? entry.path : entry.files.join(', ')
               const body = (
                 <>
@@ -260,20 +460,24 @@ export function Panel({ sessionId, t }: PanelProps) {
                       type="button"
                       className={`wg-row is-openable${expanded ? ' is-open' : ''}`}
                       aria-expanded={expanded}
-                      aria-controls={`wg-detail-${key}`}
+                      aria-controls={detailId}
                       title={t(expanded ? 'tab.collapse' : 'tab.expand')}
                       onClick={() => {
                         setOpen(expanded ? null : (entry.callId as string))
                       }}
                     >
                       {body}
+                      <span className={`wg-chev wg-row-chev${expanded ? '' : ' is-closed'}`} aria-hidden="true">
+                        ▾
+                      </span>
                     </button>
                   ) : (
                     <div className="wg-row">{body}</div>
                   )}
-                  {expanded && entry.callId !== undefined ? (
-                    <div className="wg-detail" id={`wg-detail-${key}`} role="region">
-                      <ApprovalDetail callId={entry.callId} t={t} />
+                  {expandable && detailId !== undefined ? (
+                    <div className="wg-detail" id={detailId} role="region" aria-label={t('detail.title')} hidden={!expanded}>
+                      {expanded && entry.reason !== undefined ? <p className="wg-msg">{entry.reason}</p> : null}
+                      {expanded && entry.callId !== undefined ? <ApprovalDetail callId={entry.callId} t={t} /> : null}
                     </div>
                   ) : null}
                 </li>
@@ -283,7 +487,7 @@ export function Panel({ sessionId, t }: PanelProps) {
         </>
       )}
 
-      {entries !== null && entries.length >= ENTRY_CAP ? <div className="wg-foot">{t('tab.cap')}</div> : null}
+      {entries !== null && entries.length >= AUDIT_ENTRY_CAP ? <div className="wg-foot">{t('tab.cap')}</div> : null}
     </div>
   )
 }

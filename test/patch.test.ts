@@ -31,6 +31,47 @@ describe('parsePatchPaths', () => {
   it('returns nothing for a patch without headers', () => {
     expect(parsePatchPaths('*** Begin Patch\n*** End Patch')).toEqual([])
   })
+
+  it('reads a header the platform accepts with leading whitespace', () => {
+    // `parsePatch` trims both ends of a header while the previous operation is add/delete
+    // (or the patch just began), so an indented first header is a real file operation.
+    const patch = ['*** Begin Patch', '   *** Update File: src/a.ts', '@@', '-x', '+y', '*** End Patch'].join('\n')
+    expect(parsePatchPaths(patch)).toEqual(['src/a.ts'])
+    expect(parsePatchPaths(['*** Begin Patch', '\t*** Delete File: tmp/a.txt', '*** End Patch'].join('\n'))).toEqual(['tmp/a.txt'])
+  })
+
+  it('reads indented add/delete headers that follow an add or delete', () => {
+    const patch = ['*** Begin Patch', '*** Add File: docs/b.md', '+hi', '  *** Delete File: tmp/d.txt', '*** End Patch'].join('\n')
+    expect(parsePatchPaths(patch)).toEqual(['docs/b.md', 'tmp/d.txt'])
+  })
+
+  it('does not read an indented line inside an update body as a header', () => {
+    // Inside an update hunk the platform trims only the end, so this is context text; reading
+    // it as a file header would invent a path the platform never writes.
+    const patch = ['*** Begin Patch', '*** Update File: a.ts', '@@', ' *** Add File: not-a-header.txt', '+new', '*** End Patch'].join('\n')
+    expect(parsePatchPaths(patch)).toEqual(['a.ts'])
+  })
+
+  it('reads indented headers in CRLF patches', () => {
+    const patch = ['*** Begin Patch', '  *** Add File: src/a.ts', '+x', '  *** Add File: docs/b.md', '+hi', '*** End Patch'].join('\r\n')
+    expect(parsePatchPaths(patch)).toEqual(['src/a.ts', 'docs/b.md'])
+  })
+
+  it('finds add and delete paths with no hunk header at all', () => {
+    const patch = ['*** Begin Patch', '  *** Add File: docs/new.md', '+# Title', '*** Delete File: tmp/old.md', '*** End Patch'].join('\n')
+    expect(parsePatchPaths(patch)).toEqual(['docs/new.md', 'tmp/old.md'])
+  })
+
+  it('does not repeat a path written with different indentation', () => {
+    const repeated = ['*** Update File: a.ts', '@@', '-x', '+y', '  *** Update File: a.ts', '@@', '-a', '+b'].join('\n')
+    expect(parsePatchPaths(repeated)).toEqual(['a.ts'])
+  })
+
+  it('returns nothing when the header syntax cannot name a path', () => {
+    // No space after the colon is not the platform syntax; the gate must not guess a path.
+    expect(parsePatchPaths('*** Begin Patch\n*** Update File:src/a.ts\n@@\n-x\n+y\n*** End Patch')).toEqual([])
+    expect(parsePatchPaths('*** Begin Patch\n*** Add File: \n+x\n*** End Patch')).toEqual([])
+  })
 })
 
 describe('patchText', () => {
@@ -108,6 +149,18 @@ describe('parsePatchStructure', () => {
     expect(structure.hunks).toHaveLength(1)
     expect(structure.hunks[0]).toMatchObject({ path: 'docs/new.md', oldCount: 0, newCount: 2 })
     expect(structure.hunks[0]?.lines.every((line) => line.kind === 'add')).toBe(true)
+  })
+
+  it('structures an indented header the platform accepts', () => {
+    const structure = parsePatchStructure(['*** Begin Patch', '  *** Update File: docs/a.md', '@@', '-x', '+y', '*** End Patch'].join('\n'), 4000)
+    expect(structure.files).toEqual(['docs/a.md'])
+    expect(structure.hunks[0]?.path).toBe('docs/a.md')
+  })
+
+  it('structures a CRLF patch without keeping carriage returns in file paths', () => {
+    const structure = parsePatchStructure(['*** Begin Patch', '  *** Update File: a.ts', '@@', '-x', '+y', '*** End Patch'].join('\r\n'), 4000)
+    expect(structure.files).toEqual(['a.ts'])
+    expect(structure.hunks[0]?.lines.map((line) => line.text)).toEqual(['x', 'y'])
   })
 
   it('structures a deleted file and does not invent context from blank separators', () => {

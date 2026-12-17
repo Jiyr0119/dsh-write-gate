@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.8.0** · 目标平台:**DSH 0.3.0-rc.1**
+> 基线:**v0.10.0** · 目标平台:**DSH 0.3.0-rc.1**
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 117 个用例 + host/client 双冒烟 |
+| 质量 | 221 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -57,6 +57,21 @@
 - ledger 存 `PreviewDetail`(`text` + `hunks` + `files` + `truncated`),`writeGate.detail` 原样返回;
 - 客户端详情按 hunk 折叠、双栏行号、可滚动;结构缺失时退回纯文本;
 - 验收已覆盖:diff/patch 的行号与 hunk 形状、codec 对结构化载荷的校验、bundle 冒烟。
+
+### 0.9 — 一套视觉系统 · 规模 M · ✅ v0.9.0
+
+- 三个界面统一到注入式样式表(`src/client/ui.ts`);卡片标题改成一句话动宾摘要,diff 与审计 tab 重做,
+  行配置页对齐;截图按新界面重拍。详见 CHANGELOG。
+
+### 0.10 — 审计证据导出 · 规模 S · ✅ v0.10.0
+
+- 审计导出的 JSON 带出每条记录捕获的 diff(有结构化 hunk 给 hunk,否则给纯文本),并带
+  `format` / `version` / `stats`;导出有进行中、成功与失败反馈,中英双语;
+- 预览缓存与审计窗口对齐(全局 40 → 每会话 200,按会话隔离),审计行被挤出时同步释放它的 diff;
+  导出文件名带会话前缀与时间戳;
+- 新增展示元数据:icon、en/zh locale、DETAIL 文档与 640×300 预览图,插件管理器不再回退到 npm 包名、
+  双语长描述与默认图形;
+- 验收已覆盖:审计导出 15 例、窗口对齐 3 例、展示元数据契约 9 例、文案键一致性 4 例;构建与双冒烟通过。
 
 ## 2. 路线图 / Roadmap
 
@@ -116,6 +131,7 @@
 
 不靠功能数量,靠证据:3 预设真机矩阵全绿;≥5 名外部用户连续使用 ≥2 周;≥1 个外部 issue 闭环;
 中英文档与截图和实现一致;DSH 0.3 兼容(0.8.0 起 engines 为 `^0.3.0-rc.1`,0.2.x 不再加载)。
+0.10.0 已把审计导出升级为带 diff 的完整证据文件,但真机矩阵与外部使用证据仍未采集。
 
 ### 2.4 已判定不做:hunk 级裁剪执行(原 0.7)
 

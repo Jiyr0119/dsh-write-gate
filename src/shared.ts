@@ -18,11 +18,37 @@ export const DEFAULT_PREVIEW_CHARS = 400
  */
 export const DEFAULT_DETAIL_CHARS = 4000
 
+/**
+ * Audit entries kept per session.
+ *
+ * The captured diffs are a separate, globally bounded LRU cache (see `PREVIEW_CACHE_*` in
+ * `host/ledger.ts`): a row can outlive its diff when the cache is under pressure, which is
+ * why an export reports `stats.entriesWithoutPreview`. Keeping one cap for both was the
+ * earlier design; a per-session cache multiplied by many live sessions was unbounded.
+ */
+export const AUDIT_ENTRY_CAP = 200
+
 /** Remote namespace the audit surface is mounted under. */
 export const GATE_NAMESPACE = 'writeGate'
 
 /** How one gated call ended, as the audit surface presents it. */
-export type AuditOutcome = 'asked' | 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable' | 'remembered'
+export type AuditOutcome =
+  | 'asked'
+  | 'allowed-once'
+  | 'allowed-degraded'
+  | 'rejected'
+  | 'cancelled'
+  | 'unavailable'
+  | 'remembered'
+
+/**
+ * Why the approval seat cannot prompt, when that is structural or a runtime failure.
+ *
+ * `no-approval-seat` / `no-agent` / `policy-never` are structural: the write is allowed but
+ * the trail records that nobody was asked. `policy-error` is a runtime failure: the policy
+ * could not be read, so the gate refuses the write instead.
+ */
+export type DegradedReason = 'no-approval-seat' | 'no-agent' | 'policy-never' | 'policy-error'
 
 /** One audited decision. */
 export interface AuditEntry {
@@ -38,6 +64,8 @@ export interface AuditEntry {
   callId?: string
   /** Files the call touches when the tool names several (`apply_patch`). */
   files?: readonly string[]
+  /** Why the gate acted without a user decision (degraded allow / fail-closed refusal). */
+  reason?: string
 }
 
 /** Request of the `writeGate.audit` Remote method. */
@@ -133,6 +161,10 @@ export interface StatusPayload {
   readonly canPrompt: boolean
   /** Grants the session currently holds. */
   readonly grants: readonly GrantView[]
+  /** True when the approval seat cannot prompt in this session (see `degradedReason`). */
+  readonly degraded: boolean
+  /** Why the gate cannot ask; absent when it can. */
+  readonly degradedReason?: DegradedReason
 }
 
 /** Request of the `writeGate.revoke` Remote method. */
@@ -193,4 +225,6 @@ export interface GatePlan {
    * adapter wraps it into the approval seam's localized-text shape.
    */
   readonly displayReason: string
+  /** Set when the call would be gated but no prompt can reach the user (structural). */
+  readonly degraded?: DegradedReason
 }

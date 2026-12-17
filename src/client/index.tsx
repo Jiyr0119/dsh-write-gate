@@ -7,6 +7,10 @@
  * Everything here is defensive: a deployment without the right sidebar, the approval card,
  * the locale service, or the Remote surface must leave the Host gate fully working.
  *
+ * Every slot contribution goes through {@link contributeSlot}: priority decides shadowing
+ * (see {@link APPROVAL_DETAIL_PRIORITY}), registration order must never decide who crashes,
+ * and the entry's disposer belongs to this plugin's fiber.
+ *
  * @module @jiyr0119/dsh-write-gate/client
  */
 import { Component, type ReactNode } from 'react'
@@ -15,6 +19,13 @@ import { ConfigPanel } from './config-panel'
 import { DICTS, LOCALE_IDS } from './locales'
 import { Panel } from './panel'
 import { GATE_CONTRIBUTION, setGateFace, type RemoteLike } from './remote'
+import {
+  APPROVAL_DETAIL_PRIORITY,
+  OWN_CELL_PRIORITY,
+  contributeOnce,
+  contributeSlot,
+  type SlotsLike,
+} from './slot-registration'
 import { injectStyles } from './ui'
 import { PACKAGE_NAME } from '../shared'
 
@@ -33,14 +44,6 @@ const ROW_ID = 'write-gate'
 interface LocaleLike {
   register(ns: string, locale: string, dict: Record<string, string>): () => void
   bind(ns: string): (key: string) => string
-}
-
-interface SlotsLike {
-  inject(name: string, fn: () => unknown): unknown
-  register(
-    options: { name: string; id?: string; key?: string; order?: number; label?: string | (() => string); locale?: string },
-    component: (props: never) => ReactNode,
-  ): unknown
 }
 
 /** The slice of `configForms` this page uses. */
@@ -216,38 +219,32 @@ function applyImpl(ctx: CtxLike): void {
     ctx.inject(['sidebarRightTabs'], (scope) => {
       const tabs = (scope as unknown as { sidebarRightTabs?: SidebarRightTabsLike }).sidebarRightTabs
       if (tabs === undefined) return
-      const disposeType = tabs.register({
+      // The tab type registry throws on a duplicate id, so a repeated apply must dispose the
+      // old type before registering the new one — otherwise the throw would skip both slot
+      // contributions below and leave the tab body/title stale.
+      contributeOnce(ctx, `sidebarRightTabs:${TAB_ID}`, () => tabs.register({
         id: TAB_ID,
         kind: TAB_KIND,
         priority: 'extension',
         keepMounted: true,
         title: () => tr('tab.title'),
         guide: [{ id: 'write-gate', order: 40, title: () => tr('guide.title'), description: () => tr('guide.description') }],
-      })
-      const disposeBody = slots.inject('sidebar.right.pane.tab', () => slots.register(
-        { name: 'sidebar.right.pane.tab', key: TAB_ID },
+      }))
+      // Both seats are `keyed` and dispatched by our own tab id, so the platform never
+      // occupies these cells: the cell is ours, hence the explicit (non-shadowing) `0`;
+      // the risk is a stale entry after a reload, which `contributeSlot` removes first.
+      contributeSlot(ctx, slots,
+        { name: 'sidebar.right.pane.tab', key: TAB_ID, priority: OWN_CELL_PRIORITY },
         (props: never) => <SafeBoundary><TabBody {...(props as unknown as { sessionId?: string })} /></SafeBoundary>,
-      )) as (() => void) | undefined
-      const disposeTitle = slots.inject('sidebar.right.pane.tab.title', () => slots.register(
-        { name: 'sidebar.right.pane.tab.title', key: TAB_ID },
+      )
+      contributeSlot(ctx, slots,
+        { name: 'sidebar.right.pane.tab.title', key: TAB_ID, priority: OWN_CELL_PRIORITY },
         (props: never) => <SafeBoundary><TabTitle {...(props as unknown as { useTabInfo?: () => { tab: { title: string } } })} /></SafeBoundary>,
-      )) as (() => void) | undefined
-      return () => {
-        try {
-          disposeBody?.()
-        } catch {
-          // Already reclaimed.
-        }
-        try {
-          disposeTitle?.()
-        } catch {
-          // Already reclaimed.
-        }
-        disposeType()
-      }
+      )
     })
-  } catch {
-    // Older composition without the right sidebar.
+  } catch (error) {
+    // Older composition without the right sidebar: degrade, but never silently.
+    console.error(`[${NS}] right-sidebar tab unavailable (the audit surface is hidden):`, error)
   }
 
   // Row configuration page: the only in-product way to flip `enabled`. Registered through
@@ -258,24 +255,37 @@ function applyImpl(ctx: CtxLike): void {
       const forms = scoped.configForms
       if (forms === undefined || typeof forms.whileServed !== 'function') return
       const form = forms.get(ROW_ID)
-      const off = forms.whileServed([ROW_ID], () => slots.inject('plugins.row.config', () => slots.register(
-        { name: 'plugins.row.config', key: `${PACKAGE_NAME}#${ROW_ID}`, locale: NS },
-        (props: never) => <SafeBoundary><ConfigPanel t={tr} form={form} {...(props as unknown as { view?: 'page' | 'summary' })} /></SafeBoundary>,
-      )) as () => void)
+      // `plugins.row.config` is `keyed` by `<package name>#<row id>`: our own cell, hence the
+      // explicit non-shadowing `0`. `whileServed` needs the returned disposer to withdraw the
+      // page when the Host stops serving the row, and `contributeSlot` returns it.
+      const off = forms.whileServed([ROW_ID], () => contributeSlot(ctx, slots,
+        { name: 'plugins.row.config', key: `${PACKAGE_NAME}#${ROW_ID}`, locale: NS, priority: OWN_CELL_PRIORITY },
+        // `form` MUST come after the owner props spread: the slot owner passes its own
+        // `form` (a `ConfigPageForm`) and spreading it last would replace our
+        // `configForms` face → `getSnapshot is not a function`. `view` is genuinely the
+        // owner's (page vs summary), so it stays part of the spread.
+        (props: never) => <SafeBoundary><ConfigPanel t={tr} {...(props as unknown as { view?: 'page' | 'summary' })} form={form} /></SafeBoundary>,
+      ))
       scoped.effect(() => off)
     })
-  } catch {
+  } catch (error) {
     // No settings service in this composition: the profile patch remains the only switch.
+    console.error(`[${NS}] row configuration page unavailable (edit the profile patch instead):`, error)
   }
 
-  // Diff detail inside the platform approval card.
+  // Diff detail inside the platform approval card. `single` slot shadowed at a negative
+  // priority: the platform registers its own occupant at 0, and the lowest priority wins,
+  // so this is the only value that works in every bundle order (see the constant's doc).
   try {
-    slots.inject('conversation.approval.detail', () => slots.register(
-      { name: 'conversation.approval.detail', key: TAB_ID },
+    contributeSlot(ctx, slots,
+      // No `key`: a `single` slot ignores it, and carrying one here reads as if the cell
+      // were keyed/shadowable by key. The priority is what shadows the platform's occupant.
+      { name: 'conversation.approval.detail', priority: APPROVAL_DETAIL_PRIORITY },
       (props: never) => <SafeBoundary><ApprovalDetail {...(props as unknown as { callId?: string })} t={tr} /></SafeBoundary>,
-    ))
-  } catch {
+    )
+  } catch (error) {
     // No approval card in this composition.
+    console.error(`[${NS}] approval-card detail unavailable (the card keeps its plain text):`, error)
   }
 
   registerRemote(ctx)

@@ -45,10 +45,13 @@ ctx.on("tools/pre-execute", async (exec, next) => {
 ## 2. 由此得出的设计决定
 
 1. **默认关闭**(`enabled: false`)。装上就拦会让每轮对话都卡在审批上;要先在设置里显式打开。
-2. **只 ask,不 deny**。闸门自己不承担拒绝责任:放行交给用户的审批,拒绝也由用户在审批里点。这样即使
-   审批通道临时不可用,也不会把工具调用判死 —— 没有 approval / 没有 agent 时**直接让行**(`next()`)。
-3. **非交互策略也让行**。`approval: never` 会把 ask 变成不带弹窗的 `rejected`,等于让调用"莫名失败";
-   插件用公开的 `approval.overrideOf(session)` 读会话策略,不是 `ask` 就让行(与第 2 条同一取舍)。
+2. **结构性缺失让行,但必须留痕**。闸门自己不承担“拒绝用户还没看过的东西”的责任,但也不能静默:没有
+   approval 服务 / 没有可路由的 session / 用户显式把策略设为 `never` 时仍然 `next()`,同时向审计写一条
+   `allowed-degraded`(含原因),`writeGate.status` 返回 `degraded: true` 与 `degradedReason`,面板显示
+   红色降级条(不复用 idle 文案)。这是“用户显式选择的无审批”和“坏了没人知道”的分界。
+3. **读策略失败 fail-closed**。`approval.overrideOf()` / `config.policy` 读取抛错属于运行时失败,不是结构性
+   取舍:闸门返回本地化 `deny`(中英文案),**不调用 `next()`**,工具调用体不会执行;审计记一条 `unavailable`
+   并写明原因,status 标 `policy-error`。`approval: never` 仍走第 2 条(让行 + 留痕),因为那是用户显式选择。
 4. **会话内记忆授权(可选,默认关闭)**。平台只提供 `allowed-once`,没有 allow-always;但审批的问答对会被
    追加进会话日志(`approval/asked` / `approval/decided`),而 `session/event` 会在提交后把它们送出来。
    插件据此学习「本会话已放行过 (工具, 路径)」,详见 §3.2。默认关闭:它换来的是少点几次,代价是同一路径
@@ -74,9 +77,16 @@ detailChars    卡片详情槽位里结构化 diff 的字符预算(默认 4000)
 - **`**/` 只跨整段目录**:`a/**/b` 匹配 `a/b`、`a/x/b`,不匹配 `a/xb`(`*` 不跨 `/`,`**` 跨)。
 - **`apply_patch` 逐路径白名单**:解析 `*** Update File:` / `*** Add File:` / `*** Delete File:` /
   `*** Move to:` 的全部路径;每个都命中 `allowPaths` 才整体放行。无法归因到路径的补丁仍然审批。
+  空白容忍度与平台批解析器(`@deepseek-ai/dsh-fs-patch` 的 `parsePatch`)一致:上一操作是新增/删除
+  (或补丁开头)时头部允许行首空白/缩进;update 块内部平台只裁行尾,缩进行属于 hunk 正文,不算头部。
+  少认一个平台会执行的头部会绕过白名单,多认一行只是多问一次,因此方向永远偏保守。
 - **预览**:`write` / `edit` 走真 diff(见 §3.1);拿不到可读目标时回退成摘要(行数/字节 + 前几行)。
   纯文本回退按 `previewChars` 截断,结构化 hunk 按 `detailChars` 截断;两处都不会把整个文件塞进审批条,
   截断不会切断 UTF-16 代理对(emoji)。
+- **截断即知情**:预算截断只影响「看多少」,不影响批准会应用多少。标题行直接写「预览已截断」,计数用
+  「至少 +3 −1」而不是裸 `≥`;多文件补丁写「N 个文件(已显示 K 个)」。详情槽位在滚动帧**之前**常驻一条
+  告知:批准仍会应用完整改动、实际显示的 diff 行数/文件数,并列出本次审批将写入的全部文件(含 diff 被整份
+  截掉的文件),`apply_patch` 不例外。
 
 ### 3.1 预览读取与 diff(0.3.0)
 
@@ -111,7 +121,9 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 - **键**:`(session, tool, path)`,只对 `write` / `edit` 生效;`apply_patch` 一次动多个文件,永不记忆。
 - **来源是日志而不是自己的调用**:闸门仍然返回 `ask`,由平台负责弹窗;这样不复制 `serviceAsk` 的语义
   (拒绝文案、`APPROVAL_*` 错误码、审计对都由平台写)。
-- **内存态**:`WeakMap<session, Set<key>>`,会话销毁即可回收;重启/重载后重新询问(不落盘,失败方向安全)。
+- **内存态**:`WeakMap<session, Set<key>>`,会话销毁即可回收;按 sessionId 的授权索引与审计记录、预览缓存
+  一起在平台 `session/disposed` 时由 `SessionLedger.forgetSession` 显式清理。重启/重载后重新询问
+  (不落盘,失败方向安全)。
 - **默认关闭**:平台刻意只给一次性授权,这里放宽必须由用户显式打开。
 
 ## 4. 浏览器半区(0.5.0)
@@ -121,16 +133,25 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 
 1. **审计 tab**(`sidebar.right.pane.tab`):本会话被闸门问过什么、结果如何。数据来自 Host 的
    `writeGate.audit` Remote;宿主侧的数据就是 §3.2 已经在折叠的那条事件流,再加上「因记忆而放行」的记录。
+   0.10.0 起它的导出会把每条记录捕获的 diff(结构化 hunk,或没有 hunk 时的纯文本)一并写进 JSON。
+   审计窗口每会话 200 条;捕获的 diff 放在跨会话共享的 LRU 缓存里(≤512 份、估算约 8 MiB),
+   行被挤出窗口、会话 `session/disposed`、或全局预算不足时释放对应 diff。导出因此始终包含全部条目,
+   但极多忙碌会话下个别条目的 diff 可能已被预算淘汰:`stats.previews` 是可用 diff 数,
+   `stats.entriesWithoutPreview` 直接标出没有 diff 的条目数。导出期间显示 `已取 N/总数` 并可取消
+   (`AbortSignal` 停止继续调度;取消不下载文件)。
 1.5 **行配置页**(`plugins.row.config`,0.6.2):经平台 `configForms` 读写 `enabled` / `rememberApprovals` /
    两个预算,写入 profile 的 Cordis patch;没有设置服务的组合退回手改 patch。
 2. **审批卡片里的 diff 详情**(`conversation.approval.detail`):`ui-approval` 的 `ApprovalCard` 在有
    `callId` 时会 `renderSlot('conversation.approval.detail', { callId })`(`src/client/ApprovalCard.tsx`),
    `slots.ts` 也声明了这个 child(`kind: 'single'`,`scope: 'session'`)。详情组件拿 `callId` 调
    `writeGate.detail`,渲染**结构化 hunk**(0.6.0):旧/新行号双栏、按 `+`/`-` 着色、每个 hunk 可折叠;
-   拿不到结构时退回纯文本。0.7.0 起按文件分组、hunk 带 `#n`,文件与 hunk 都可折叠。
+   拿不到结构时退回纯文本。0.7.0 起按文件分组、hunk 带 `#n`,文件与 hunk 都可折叠。截断时首屏告知条
+   给出「仅显示前 N 行 / M 个文件中的 K 个」与完整写入文件清单;纯文本回退被 40 行客户端裁剪时同样告知。
 
    (0.7.0 另加两项:**状态诊断** `writeGate.status` —— 审计 tab 顶部据此解释「为什么没弹窗」;
    **授权撤销** `writeGate.revoke` —— 列出并逐条撤销本会话的 `(tool, path)`,撤销同时清掉闸门的检查视图。)
+   状态诊断在 0.10.0 增加 `degraded` / `degradedReason`:结构性缺失显示红色降级条「本会话无法请求审批;
+   写入会直接落盘」,读策略失败显示「在恢复前写入会被拒绝」;两者都不再借用「还没有受拦调用」的 idle 文案。
 
 核对过、也写进取舍的三点:
 
@@ -138,6 +159,23 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
   契约按生成物的形状手写(严格 codec:`mode: 'strict'` + `create()`)。本插件照 `dsh-git-review` 的做法实现。
 - **`displayReason` 仍是纯文本**:卡片标题显示的就是这段文本(审批面板的既有行为);结构化数据只走
   `writeGate.detail`,详情槽位用它渲染行号与折叠。两处内容同源(`host/enrich.ts` 一次算出两半),不会漂移。
+- **单槽位按优先级 shadow,同优先级注册直接抛**:`conversation.approval.detail` 是 `single` 槽位,
+  平台 ui-chat 自己在优先级 `0` 注册详情(`ApprovalCommand`);同一个单元格上第二个同优先级注册会
+  throw(`... register at a different priority to shadow it (lowest renders)`),渲染取优先级数字
+  最小者。所以本插件的详情注册固定为显式 `-1`(低于平台内置):任何 bundle 加载顺序都不再冲突,且
+  结构化 diff 以 shadow 方式生效。若平台将来把内置注册挪到更低优先级,后果是本插件退回不渲染
+  (不再崩),回归见 `test/slot-registration.test.ts`。
+- **`dsh.client.inject` 只排加载,不排 apply**:rc.3 的平台实现里,`dsh.client.inject` 是 boot graph
+  的 `inject` 边,`@deepseek-ai/dsh-client-modules` 的 `arriveGraphRow` 用它把依赖 bundle 先
+  「拉到位」;graph 排序(`orderByModuleGraph`)只看 `external` 边,cordis entry 又以 `{ name: id }`
+  创建,所以 **apply 顺序仍由 loader 行序决定**。把槽位声明方(`dsh-client-ui-approval`、
+  `dsh-client-ui-plugin-manager`)写进 inject 是「代码先到位」的声明与 HMR 依赖,不是时序保证;
+  声明时序的兜底是 `slots.inject()` 的等待。缺包时该边被静默跳过(`if (dependency !== undefined)`),
+  极简组合仍能激活。
+- **`plugins.row.config` 的 owner props 自带 `form`**:`PluginConfigViewProps = { view, form?:
+  ConfigPageForm }`,其中 `form` 与 `configForms` 的 face 形状不同(没有 `getSnapshot`)。注册组件时
+  必须让 `{...props}` 在前、自己的 `form` 在后,并对形状不对的 form 渲染只读降级,否则打开配置页即
+  `getSnapshot is not a function` 崩页。
 - **客户端拿不到历史审计**:`approval/asked` / `approval/decided` 是 log-only 会话事件,所以审计必须由
   Host 记录、经 Remote 读出,不能纯客户端实现。
 
@@ -167,11 +205,13 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 4. **审计面板**:右侧栏 tab 列出被 gate 的调用与判决(需要 Host 记录 + 客户端 Remote,类似 git-review)。
 5. ~~**审批卡片内的自定义 slot**~~ —— 0.5.0 已用平台现成的 `conversation.approval.detail` 落地(§4)。
 6. ~~**结构化的 diff 详情**~~ —— 0.6.0 已交付(行级数据过 Remote,双栏行号 + 可折叠 hunk)。
+7. ~~**可留存的证据导出**~~ —— 0.10.0 已把审计 JSON 扩展为带 diff 的完整证据文件(§4)。
 
 ## 7. 验证现状
 
-- `pnpm test`:117 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、Config、监听器组合)
-- `pnpm typecheck` / `pnpm build`(23.5 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
-  pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单)
+- `pnpm test`:221 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、审计导出、
+  展示元数据契约、Config、监听器组合)
+- `pnpm typecheck` / `pnpm build`(host 53.0 KB + client 70.3 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
+  pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单/缩进补丁头)
 - **未做**:真机开启后的完整审批走查(需要安装并打开开关)、与 auto-review 同时启用时的顺序验证
   (`danger-full-access` 预设下 auto-review 直接 `next()`,只有切到 `auto` 预设才会真正叠在一起)。

@@ -58,7 +58,8 @@ Every surface is rendered from the real components with deterministic fixtures b
 - **Audit tab** — a right-sidebar tab lists what the gate asked and how each ask ended
   (asked / allowed / rejected / remembered). Each row opens the captured diff, the header says *why* nothing may
   be asking (disabled / approval policy `never` / no call yet), the session's remembered grants can be revoked
-  one by one, and the trail exports to JSON — the Host keeps it in memory only.
+  one by one, and the trail exports to JSON **together with the captured diffs** — an exported record shows what
+  was proposed, not just that something happened. The Host keeps it in memory only.
 - **Diff detail inside the approval card** — a detail slot renders the change as structured hunks: per-file
   sections with `+a -b`, numbered hunks, old/new line-number gutters, `+` green / `-` red; each file and each
   hunk folds.
@@ -143,13 +144,15 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 
 | Layer | Behaviour |
 |---|---|
-| Failure mode | never denies by itself; without a seam, an agent, or an interactive policy it stands aside |
+| Failure mode | structural gaps (no approval seam, no routed agent, an explicit `never` policy) still allow the call, but the trail records a degraded allow and the tab shows a red “cannot ask” banner; a policy *read* failure is fail-closed — the write is refused and never reaches the tool body |
 | Ordering | `next()` runs first; downstream denials win and skip the dialog; a downstream ask keeps its text |
 | Preview budget | `previewChars` (80–4000) caps the plain-text fallback; `detailChars` (400–20000) caps the structured hunks |
 | Preview read | one `ctx.fs` read of the target only after downstream allows; ≤96 KiB, ≤1.5 s, `exec.signal`-bound, any failure falls back to the summary |
+| Preview cache | one in-memory cache shared by every session: ≤512 captured diffs and ≈8 MiB estimated, least-recently-used evicted first; released when the audit row leaves the 200-entry trail, when the session is disposed, or under budget pressure |
+| Truncation consent | a budget-cut preview is labelled in the card title (`preview cut`, plus `N files (K shown)` for patches); the detail slot shows a notice above the scroll frame saying approval still applies the full change and lists every file the approval will write |
 | Remembered grants | keyed by session + tool + path, learned from the committed `approval/asked`/`approval/decided` audit pair, never persisted, never for `apply_patch`, off unless enabled |
 | Path matching | suffix-aware globs; `*` never crosses `/`, `**/` spans whole directories, `..` never matches |
-| Scope | host half only — no browser bundle, no DOM, no styling drift |
+| Scope | the Host gates calls; the browser half mounts the read-only audit/diff/config surfaces (no styling drift outside the `wg-` prefix) |
 
 > This is an approval gate, not a sandbox. Tools that write files another way (for example `bash` with a
 > heredoc) are outside it; it makes `write` / `edit` / `apply_patch` visible before they run, nothing more.
@@ -158,7 +161,7 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 
 ```bash
 pnpm install
-pnpm test        # 117 cases: policy, globs, diff, patch parsing, enrich, ledger, Config, listener
+pnpm test        # 239 cases: policy, globs, diff, patch parsing, enrich, ledger, audit export, metadata, Config, slot registration
 pnpm typecheck
 pnpm build       # lib/index.js (host ESM) + lib/client.js (browser bundle)
 pnpm smoke       # host: pass / ask / allowlist / traversal / disabled / headless / non-interactive /
@@ -176,13 +179,37 @@ the built client bundle in a mock DSH window.
 - The card title is one line — tool, target, hunk and line counts — because the platform renders it at 15px
   without preserving newlines. The diff itself lives in the card's detail slot, which only exists where the
   platform composes `conversation.approval.detail`; without it you get the plain-text fallback bounded by
-  `previewChars`, not a broken card.
+  `previewChars`, not a broken card. When the budget cut the preview, the title says `preview cut` and the
+  counters read `at least +3 −1` instead of an unexplained `≥`; the card detail repeats it on the first
+  screen, says approval still applies the full change, and lists every file the approval writes — including
+  files whose diff was cut off entirely.
 - `apply_patch` carries a patch, not a `file_path`: its preview is the patch itself (with the touched files
   listed and allowlisted), not a diff reconstructed against the current files.
 - A diff needs a readable target: files over 96 KiB, binaries, a slow or failing filesystem, or a profile with
   no `ctx.fs` show the compact summary instead.
 - The audit tab and the card detail are client-half surfaces: they need the right sidebar and the approval card
   to be composed. They are read-only and can be missing without affecting the gate.
+- The card detail is a *shadow* over the platform's own `conversation.approval.detail` occupant: the plugin
+  registers it at a negative priority (`-1`), because that slot is `single`, its built-in occupant sits at `0`,
+  and only the lowest priority renders. Registering at `0` would make bundle load order decide who crashes at
+  boot; a lower priority coexists with the built-in in every order and still wins the render.
+- The declaring packages of the slots this plugin fills — `@deepseek-ai/dsh-client-ui-approval`,
+  `@deepseek-ai/dsh-client-ui-plugin-manager`, `@deepseek-ai/dsh-client-ui-sidebar-right` — are listed in
+  `dsh.client.inject` so their bundles load first. Those entries order **bundle loading**, not `apply()`:
+  a slot declaration can still arrive after this plugin applied, which is why registration waits on
+  `slots.inject()` and a same-cell collision is logged and skipped instead of thrown. A composition without
+  one of those packages simply never declares that slot, and the surface stays hidden.
+- The gate never pretends it can ask. If the approval seam is missing, the call has no routed session, or the
+  session policy is `never`, the write still goes through — that is a structural property of the profile — but
+  the trail gains an `allowed-degraded` row with the reason and the tab shows a red degraded banner (“this
+  session cannot ask; writes land directly on disk”). A policy that cannot be *read* is different: the write is
+  refused with localized text and the tab marks the session degraded/fail-closed, so nothing lands on disk.
+- Each session's audit trail keeps the latest 200 entries. Captured diffs live in **one in-memory cache shared by
+  every session**: at most 512 previews and about 8 MiB (estimated size), evicted least-recently-used first. A diff
+  is released when its audit row leaves the 200-entry window, when its session ends, or when the shared cache needs
+  room — so on a profile with many busy sessions a listed row can outlive its diff. Export lists every entry and the
+  diffs still cached (`stats.previews` counts them, `stats.entriesWithoutPreview` counts the rows that ship
+  without one); export the trail before ending a session if you need the evidence to outlive it.
 - Approval is delegated wholesale to the platform seam: if the session's approval policy is `never`, there is no
   dialog to show, and the gate stays out of the way instead of failing the call.
 

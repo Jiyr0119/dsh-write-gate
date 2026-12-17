@@ -10,16 +10,19 @@
  *
  * @module @jiyr0119/dsh-write-gate/client/approval-detail
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { DiffHunk, DiffLine, PreviewDetail } from '../shared'
 import { gateFace } from './remote'
-import { diffStatText } from './ui'
+import { diffStatText, fill } from './ui'
 
 /** Prefix glyph per line kind. */
 const SIGN: Record<DiffLine['kind'], string> = { context: ' ', add: '+', del: '-' }
 
 /** Line class per kind. */
 const LINE_CLASS: Record<DiffLine['kind'], string> = { context: 'wg-line-ctx', add: 'wg-line-add', del: 'wg-line-del' }
+
+/** Flat-preview lines rendered before the client-side clip; past this the notice says so. */
+const FLAT_LINE_LIMIT = 40
 
 /** Props handed in by the approval card. */
 export interface ApprovalDetailProps {
@@ -137,6 +140,177 @@ function byFile(hunks: readonly DiffHunk[]): Array<{ path: string | undefined; h
   return groups
 }
 
+/** Files the approval will write, preferring the complete list the Host parsed. */
+function filesOf(detail: PreviewDetail): string[] {
+  const declared = detail.files ?? []
+  if (declared.length > 0) return [...declared]
+  const captured = new Set<string>()
+  for (const hunk of detail.hunks ?? []) {
+    if (hunk.path !== undefined && hunk.path !== '') captured.add(hunk.path)
+  }
+  return [...captured]
+}
+
+/** Props of {@link TruncationNotice}. */
+export interface TruncationNoticeProps {
+  /** DOM id the scroll region points at with `aria-describedby`. */
+  readonly id: string
+  /** Every file this approval will write, from the Host's parsed patch. */
+  readonly files: readonly string[]
+  /** How many of those files the shown diff actually covers. */
+  readonly shownFiles: number
+  /** Total files the approval writes. */
+  readonly totalFiles: number
+  /** Diff or preview lines currently rendered. */
+  readonly lines: number
+  /** Whether the body is the flat text fallback rather than structured hunks. */
+  readonly flat: boolean
+  /** Locale lookup. */
+  readonly t: (key: string) => string
+}
+
+/**
+ * The always-first-screen consent notice for a truncated preview.
+ *
+ * It sits above the scroll frame (not at its bottom) so the user sees, before deciding,
+ * that the diff is incomplete and that approving still applies the whole change. For a
+ * multi-file patch it also lists every file the approval will write, including files whose
+ * diff was cut off entirely.
+ * @param props - counts, file list and locale lookup.
+ */
+export function TruncationNotice({ id, files, shownFiles, totalFiles, lines, flat, t }: TruncationNoticeProps) {
+  const lineText = fill(t(flat ? 'detail.truncatedFlat' : 'detail.truncatedLines'), { lines })
+  const fileText =
+    totalFiles > 1 && shownFiles < totalFiles ? fill(t('detail.truncatedFiles'), { shown: shownFiles, total: totalFiles }) : ''
+  return (
+    <div className="wg-diff-banner" id={id} role="alert" data-testid="truncation-notice">
+      <span className="wg-diff-banner-icon" aria-hidden="true">
+        !
+      </span>
+      <div className="wg-diff-banner-body">
+        <strong className="wg-diff-banner-title">{t('detail.truncatedTitle')}</strong>
+        <span className="wg-diff-banner-line">{lineText}</span>
+        {fileText === '' ? null : <span className="wg-diff-banner-line">{fileText}</span>}
+        {files.length === 0 ? null : (
+          <>
+            <span className="wg-diff-banner-line">{t('detail.willWrite')}</span>
+            <ul className="wg-diff-banner-files">
+              {files.map((file) => (
+                <li key={file} className="wg-diff-banner-file">
+                  {file}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Props of {@link DetailBody}. */
+export interface DetailBodyProps {
+  /** Captured preview to render. */
+  readonly detail: PreviewDetail
+  /** Locale lookup. */
+  readonly t: (key: string) => string
+}
+
+/**
+ * Render one captured preview: the truncation notice first, then the scrollable diff.
+ *
+ * Pure and exported so the first-screen consent notice, the file list and the counts can be
+ * asserted from rendered DOM without a browser.
+ * @param props - preview and locale lookup.
+ */
+export function DetailBody({ detail, t }: DetailBodyProps) {
+  const noteId = useId()
+  const hunks = detail.hunks ?? []
+  const files = filesOf(detail)
+  const text = detail.text ?? ''
+
+  if (hunks.length === 0) {
+    const allLines = text === '' ? [] : text.split('\n')
+    const shown = allLines.slice(0, FLAT_LINE_LIMIT)
+    // The flat fallback clips at 40 lines client-side, so it is truncated even when the Host
+    // did not set the flag (for example an older Host with a long plain preview).
+    const cut = detail.truncated === true || allLines.length > FLAT_LINE_LIMIT
+    return (
+      <>
+        {cut ? (
+          <TruncationNotice
+            id={noteId}
+            files={files}
+            // A flat preview has no per-file structure, so it covers zero structured files.
+            shownFiles={0}
+            totalFiles={files.length}
+            lines={shown.length}
+            flat
+            t={t}
+          />
+        ) : null}
+        <div
+          className="wg-diff"
+          tabIndex={0}
+          role="region"
+          aria-label={t('detail.title')}
+          aria-describedby={cut ? noteId : undefined}
+        >
+          <div className="wg-plain">
+            {shown.map((line, index) => (
+              <div key={index} className="wg-plain-line">
+                {line === '' ? ' ' : line}
+              </div>
+            ))}
+          </div>
+        </div>
+      </>
+    )
+  }
+
+  const groups = byFile(hunks)
+  const cut = detail.truncated === true
+  const shownFiles = new Set(groups.map((group) => group.path).filter((path): path is string => path !== undefined)).size
+  const totalFiles = Math.max(files.length, shownFiles)
+  let lines = 0
+  for (const hunk of hunks) lines += hunk.lines.length
+
+  return (
+    <>
+      {cut ? (
+        <TruncationNotice
+          id={noteId}
+          files={files}
+          shownFiles={Math.min(shownFiles, totalFiles)}
+          totalFiles={totalFiles}
+          lines={lines}
+          flat={false}
+          t={t}
+        />
+      ) : null}
+      <div
+        className="wg-diff"
+        tabIndex={0}
+        role="region"
+        aria-label={t('detail.title')}
+        aria-describedby={cut ? noteId : undefined}
+      >
+        {groups.map((group, index) =>
+          group.path === undefined ? (
+            <div key={`anonymous-${String(index)}`} className="wg-file">
+              {group.hunks.map((hunk, hunkIndex) => (
+                <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} t={t} />
+              ))}
+            </div>
+          ) : (
+            <FileSection key={`${group.path}-${String(index)}`} path={group.path} hunks={group.hunks} t={t} />
+          ),
+        )}
+      </div>
+    </>
+  )
+}
+
 /**
  * Render the preview captured for one tool call.
  * @param props - correlated tool call id and locale lookup.
@@ -171,43 +345,8 @@ export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
   if (detail === null) return null
   // The Host keeps only the most recent previews; an evicted call must say so instead of
   // rendering nothing at all.
-  if (detail.text === '' && (detail.hunks?.length ?? 0) === 0) {
+  if ((detail.text ?? '') === '' && (detail.hunks?.length ?? 0) === 0) {
     return <p className="wg-msg">{tr('tab.noDetail')}</p>
   }
-
-  const hunks = detail.hunks ?? []
-
-  if (hunks.length === 0) {
-    // Flat fallback: an older Host, a "no change" note, or a budget that cut every hunk.
-    return (
-      <div className="wg-diff" tabIndex={0} role="region" aria-label={tr('detail.title')}>
-        <div className="wg-plain">
-          {detail.text.split('\n').slice(0, 40).map((line, index) => (
-            <div key={index} className="wg-plain-line">
-              {line === '' ? ' ' : line}
-            </div>
-          ))}
-        </div>
-      </div>
-    )
-  }
-
-  const groups = byFile(hunks)
-
-  return (
-    <div className="wg-diff" tabIndex={0} role="region" aria-label={tr('detail.title')}>
-      {groups.map((group, index) =>
-        group.path === undefined ? (
-          <div key={`anonymous-${String(index)}`} className="wg-file">
-            {group.hunks.map((hunk, hunkIndex) => (
-              <HunkView key={`${hunk.header}-${String(hunkIndex)}`} hunk={hunk} t={tr} />
-            ))}
-          </div>
-        ) : (
-          <FileSection key={`${group.path}-${String(index)}`} path={group.path} hunks={group.hunks} t={tr} />
-        ),
-      )}
-      {detail.truncated === true ? <span className="wg-tag">{tr('detail.truncatedShort')}</span> : null}
-    </div>
-  )
+  return <DetailBody detail={detail} t={tr} />
 }

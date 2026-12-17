@@ -74,6 +74,7 @@ export const CSS = `
 }
 .wg-icon:active:not(:disabled) { transform: translateY(0.5px); }
 .wg-icon:disabled { opacity: 0.38; cursor: default; }
+.wg-icon[aria-disabled='true'] { opacity: 0.38; cursor: default; }
 .wg-icon:focus-visible,
 .wg-row:focus-visible,
 .wg-filehead:focus-visible,
@@ -106,12 +107,20 @@ export const CSS = `
 }
 .wg-status-note {
   font-size: 12px;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  color: var(--dsw-alias-label-secondary, inherit);
   margin-top: 1px;
 }
-.wg-tone-ready { color: var(--dsw-alias-state-success, #2f9e44); }
-.wg-tone-warn { color: var(--dsw-alias-state-warn, #b8860b); }
-.wg-tone-off { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-tone-ready { color: var(--dsw-alias-state-success-primary, #2f9e44); }
+.wg-tone-warn { color: var(--dsw-alias-state-warn-primary, #b8860b); }
+.wg-tone-off { color: var(--dsw-alias-label-secondary, inherit); }
+.wg-tone-degraded { color: var(--dsw-alias-state-error-primary, #e03131); }
+.wg-status.wg-tone-degraded {
+  margin: 0 12px 12px;
+  padding: 8px 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: rgba(224, 49, 49, 0.08);
+}
 
 /* ---------- section labels ---------- */
 .wg-label {
@@ -124,7 +133,7 @@ export const CSS = `
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  color: var(--dsw-alias-label-secondary, inherit);
 }
 /* Letter-spacing is a Latin-label device; a CJK label reads loose with it. */
 .wg-label:lang(zh) { letter-spacing: 0.02em; }
@@ -145,6 +154,9 @@ export const CSS = `
 }
 .wg-grant:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.07)); }
 .wg-ghost {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   border: 0;
   background: transparent;
   padding: 1px 6px;
@@ -169,7 +181,7 @@ export const CSS = `
 .wg-item { border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.14)); }
 .wg-row {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-columns: 52px minmax(0, 1fr) auto 12px;
   align-items: baseline;
   gap: 8px;
   width: 100%;
@@ -188,7 +200,7 @@ export const CSS = `
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  color: var(--dsw-alias-label-secondary, inherit);
 }
 .wg-body { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .wg-tool {
@@ -205,12 +217,13 @@ export const CSS = `
   color: var(--dsw-alias-label-primary, inherit);
 }
 .wg-outcome { flex: none; font-size: 11px; font-weight: 550; white-space: nowrap; }
-.wg-out-ok { color: var(--dsw-alias-state-success, #2f9e44); }
-.wg-out-bad { color: var(--dsw-alias-state-error, #e03131); }
-.wg-out-warn { color: var(--dsw-alias-state-warn, #b8860b); }
-.wg-out-idle { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-out-ok { color: var(--dsw-alias-state-success-primary, #2f9e44); }
+.wg-out-bad { color: var(--dsw-alias-state-error-primary, #e03131); }
+.wg-out-warn { color: var(--dsw-alias-state-warn-primary, #b8860b); }
+.wg-out-idle { color: var(--dsw-alias-label-secondary, inherit); }
 .wg-out-info { color: var(--dsw-alias-brand-primary, #4c8dff); }
 .wg-detail { padding: 0 12px 8px; }
+.wg-row-chev { align-self: center; }
 
 /* ---------- empty / error ---------- */
 .wg-empty {
@@ -221,10 +234,24 @@ export const CSS = `
   text-align: center;
 }
 .wg-empty-title { font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-secondary, inherit); }
-.wg-empty-note { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
-.wg-msg { margin: 0; padding: 6px 12px 12px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
-.wg-msg-bad { color: var(--dsw-alias-state-error, #e03131); }
-.wg-foot { padding: 0 12px 12px; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-empty-note { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
+.wg-msg { margin: 0; padding: 6px 12px 12px; font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }
+.wg-msg-bad { color: var(--dsw-alias-state-error-primary, #e03131); }
+.wg-exporting { display: flex; align-items: center; gap: 8px; }
+.wg-foot { padding: 0 12px 12px; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
+
+/* Persistent live region: mounted before its text changes, so screen readers announce it. */
+.wg-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 /* ---------- diff ---------- */
 .wg-diff {
@@ -267,22 +294,23 @@ export const CSS = `
   white-space: nowrap;
   font-size: 12px;
 }
-.wg-dir { color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-dir { color: var(--dsw-alias-label-secondary, inherit); }
 .wg-name { color: var(--dsw-alias-label-primary, inherit); font-weight: 550; }
 .wg-stat { display: flex; gap: 5px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
-.wg-add { color: var(--dsw-alias-state-success, #2f9e44); }
-.wg-del { color: var(--dsw-alias-state-error, #e03131); }
+.wg-add { color: var(--dsw-alias-state-success-primary, #2f9e44); }
+.wg-del { color: var(--dsw-alias-state-error-primary, #e03131); }
 .wg-hunkhead {
   display: flex;
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-height: 24px;
   padding: 3px 8px;
   border: 0;
   background: transparent;
   font: inherit;
   font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  color: var(--dsw-alias-label-secondary, inherit);
   text-align: left;
   cursor: pointer;
 }
@@ -315,20 +343,53 @@ export const CSS = `
 .wg-line-add .wg-sign { color: var(--dsw-alias-file-diff-added-marker, #2f9e44); }
 .wg-line-del .wg-sign { color: var(--dsw-alias-file-diff-deleted-marker, #e03131); }
 .wg-text { padding-right: 14px; color: var(--dsw-alias-label-primary, inherit); }
-.wg-tag {
-  display: inline-block;
-  margin: 4px 8px 6px;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  color: var(--dsw-alias-state-warn, #b8860b);
+/* Truncation consent notice: above the scroll frame so it is visible before deciding. */
+.wg-diff-banner {
+  display: flex;
+  gap: 7px;
+  margin: 6px 0 0;
+  padding: 7px 9px;
+  border: 1px solid var(--dsw-alias-state-warn-primary, #b8860b);
+  border-radius: 8px;
+  background: var(--dsw-alias-state-warn-tertiary, rgba(184,134,11,0.12));
+  color: var(--dsw-alias-label-primary, inherit);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.wg-diff-banner-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dsw-alias-state-warn-primary, #b8860b);
+}
+.wg-diff-banner-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wg-diff-banner-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary, inherit); }
+.wg-diff-banner-line { color: var(--dsw-alias-label-secondary, inherit); }
+.wg-diff-banner-files {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  max-height: 96px;
+  overflow: auto;
+  list-style: disc;
+}
+.wg-diff-banner-file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  overflow-wrap: anywhere;
 }
 .wg-plain { padding: 6px 8px; }
 .wg-plain-line { white-space: pre; min-width: max-content; }
 
 @media (prefers-reduced-motion: reduce) {
-  .wg-icon, .wg-chev { transition: none; }
+  .wg-icon, .wg-chev, .wg-check-input { transition: none; }
 }
 
 /* ---------- settings ---------- */
@@ -360,7 +421,8 @@ export const CSS = `
 .wg-check-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
 .wg-check-input:disabled { opacity: 0.5; cursor: default; }
 .wg-field-title { display: block; font-weight: 550; }
-.wg-field-hint { display: block; margin-top: 3px; line-height: 1.5; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-field-hint { display: block; margin-top: 3px; line-height: 1.5; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
+.wg-field-error { display: block; margin-top: 3px; font-size: 11px; color: var(--dsw-alias-state-error-primary, #e03131); }
 .wg-number-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .wg-input {
   width: 96px;
@@ -375,7 +437,7 @@ export const CSS = `
 }
 .wg-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
 .wg-input:disabled { opacity: 0.55; }
-.wg-note { margin: 8px 0 0; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f98); }
+.wg-note { margin: 8px 0 0; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
 `
 
 /**
@@ -413,7 +475,45 @@ export function diffStatText(add: number, del: number): string {
 export function outcomeTone(outcome: string): 'ok' | 'bad' | 'warn' | 'info' | 'idle' {
   if (outcome === 'allowed-once') return 'ok'
   if (outcome === 'remembered') return 'ok'
+  // Allowed only because nobody could be asked: visible, but not a clean success.
+  if (outcome === 'allowed-degraded') return 'warn'
   if (outcome === 'rejected') return 'bad'
   if (outcome === 'cancelled') return 'warn'
+  // `asked` is an in-progress state waiting on the user, not an ended neutral one.
+  if (outcome === 'asked') return 'warn'
   return 'idle'
+}
+
+/**
+ * Fill `{name}` placeholders in a locale template.
+ *
+ * The locale dictionaries are plain maps with no formatter, so the panel fills the counts
+ * into the exported sentence here. An unknown placeholder stays verbatim instead of
+ * rendering `undefined`.
+ * @param template - locale string, for example `Exported {entries} entries.`
+ * @param values - replacement values by placeholder name.
+ * @returns the filled string.
+ */
+export function fill(template: string, values: Readonly<Record<string, string | number>>): string {
+  return template.replace(/\{([A-Za-z][A-Za-z0-9]*)\}/gu, (match, name: string) => {
+    const value = values[name]
+    return value === undefined ? match : String(value)
+  })
+}
+
+/**
+ * Stable key for one audit row.
+ *
+ * A trailing entry starts as `asked` and then settles, which rewrites `at` to the decision
+ * time. Keying the row by `at` would therefore remount it mid-interaction and drop keyboard
+ * focus from the expanded row; the call id is the row's real identity. Rows without a call
+ * id (older Hosts, calls the audit pair never reached) fall back to time plus position.
+ * @param entry - audit entry being rendered.
+ * @param index - position in the rendered list, used only by the fallback.
+ * @returns a key that stays put when the outcome settles.
+ */
+export function entryKey(entry: { readonly at: number; readonly callId?: string }, index: number): string {
+  return entry.callId === undefined || entry.callId === ''
+    ? `at:${String(entry.at)}:${String(index)}`
+    : `call:${entry.callId}`
 }
