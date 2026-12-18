@@ -2,7 +2,10 @@
  * The Host adapter: policy gating, decision shaping, and composition with whatever the rest
  * of the `tools/pre-execute` waterfall returns.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { installGate } from '../src/index'
 
@@ -58,6 +61,19 @@ function mount(
 
 const allow = () => Promise.resolve({ kind: 'allow' })
 const call = { name: 'write', arguments: { file_path: 'src/a.ts', content: 'hello\n' }, agent: { session: { id: 's1' } } }
+
+const tempDirs: string[] = []
+
+/** A real temporary directory (canonicalized), removed after the test. */
+function tempDir(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-wg-listener-')))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
 
 describe('installGate / policy', () => {
   it('asks with localized text when the approval policy is ask', async () => {
@@ -270,8 +286,10 @@ describe('installGate / one-line title', () => {
 
 describe('installGate / composition detail', () => {
   it('captures the diff, the audit entry and the grant when downstream already asks', async () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'a.ts'), 'a\nb\n')
     const services = {
-      workingDirectory: { ensure: () => Promise.resolve('/repo') },
+      workingDirectory: { ensure: () => Promise.resolve(dir) },
       fs: {
         resolve: () => Promise.resolve({ target: 'a.ts' }),
         stat: () => Promise.resolve({ type: 'file', size: 4 }),
@@ -292,17 +310,55 @@ describe('installGate / composition detail', () => {
     expect(gate.ledger.entries('s-down')[0]?.files).toEqual(['a.ts'])
 
     // The platform still emits the audit pair for this call, so composition must not lose it.
+    // The user explicitly ticks remember on this composed card, so the grant can form.
+    expect(gate.ledger.setRemember('c-down', true)).toEqual({ available: true, requested: true })
     gate.emit('session/event', session, { type: 'approval/asked', data: { id: 'r-down', callId: 'c-down' } })
     gate.emit('session/event', session, { type: 'approval/decided', data: { id: 'r-down', outcome: 'allowed-once' } })
     expect(gate.ledger.entries('s-down')[0]?.outcome).toBe('allowed-once')
+    expect(gate.ledger.grantsOf('s-down')).toEqual([{ tool: 'write', path: 'a.ts' }])
     expect((await gate({ ...gated, callId: 'c-down-2' }, allow)).kind).toBe('allow')
   })
 })
 
 describe('installGate / remembered approvals', () => {
   const agent = { session: { id: 's-remember' } }
-  const call = { callId: 'c1', name: 'write', arguments: { file_path: 'a.ts', content: 'x' }, agent }
-  const remembered = () => mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true } })
+
+  /** One temp workspace with `a.ts`, a mutable cwd, and a preview reader over it. */
+  function workspace(): { dir: string; cwd: { current: string }; services: Record<string, unknown> } {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'a.ts'), 'old\n')
+    const cwd = { current: dir }
+    return {
+      dir,
+      cwd,
+      services: {
+        workingDirectory: { ensure: async () => cwd.current },
+        fs: {
+          resolve: async () => 'target',
+          stat: async () => ({ type: 'file', size: 4 }),
+          readText: async () => 'old\n',
+        },
+      },
+    }
+  }
+
+  const callFor = (callId: string, path = 'a.ts') => ({
+    callId,
+    name: 'write',
+    arguments: { file_path: path, content: 'new\n' },
+    agent,
+  })
+
+  /** A gate with rememberApprovals on, over a real temp workspace. */
+  function remembered(): ReturnType<typeof workspace> & { gate: Emitter } {
+    const ws = workspace()
+    const gate = mount({
+      approval: { overrideOf: () => 'ask' },
+      config: { enabled: true, rememberApprovals: true },
+      services: ws.services,
+    })
+    return { ...ws, gate }
+  }
 
   /** Replay the audit pair the platform appends for one ask. */
   function settle(gate: Emitter, outcome: string, callId = 'c1', requestId = 'r1'): void {
@@ -310,50 +366,141 @@ describe('installGate / remembered approvals', () => {
     gate.emit('session/event', agent.session, { type: 'approval/decided', data: { id: requestId, outcome } })
   }
 
-  it('stops asking once this session granted the same tool and path', async () => {
-    const gate = remembered()
-    expect((await gate(call, allow)).kind).toBe('ask')
+  it('keeps allowed-once one-shot: clicking Allow without ticking Remember asks again (M8)', async () => {
+    const { gate } = remembered()
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
     settle(gate, 'allowed-once')
-    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('allow')
+    expect(gate.ledger.grantsOf('s-remember')).toEqual([])
+    // The platform only ever returns allowed-once; it must not silently become a grant.
+    expect((await gate(callFor('c2'), allow)).kind).toBe('ask')
+  })
+
+  it('stops asking only after the user explicitly ticks remember and the call is allowed', async () => {
+    const { gate } = remembered()
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    expect(gate.ledger.setRemember('c1', true)).toEqual({ available: true, requested: true })
+    settle(gate, 'allowed-once')
+    expect(gate.ledger.grantsOf('s-remember')).toEqual([{ tool: 'write', path: 'a.ts' }])
+    expect((await gate(callFor('c2'), allow)).kind).toBe('allow')
+    expect(gate.ledger.entries('s-remember').map((entry) => entry.outcome)).toEqual(['allowed-once', 'remembered'])
+  })
+
+  it('asks again when the same relative path is written in a different working directory', async () => {
+    const { gate, cwd, dir } = remembered()
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    gate.ledger.setRemember('c1', true)
+    settle(gate, 'allowed-once')
+    expect(gate.ledger.grantsOf('s-remember')).toHaveLength(1)
+
+    // A second workspace has its own `a.ts`; the same relative path now names another file.
+    const other = tempDir()
+    writeFileSync(join(other, 'a.ts'), 'other\n')
+    cwd.current = other
+    // The cwd digest is part of the key, so the old grant cannot hit even before any event.
+    expect((await gate(callFor('c2'), allow)).kind).toBe('ask')
+    // The platform's cwd-change event also clears the old grant so it is no longer listed
+    // or revivable; going back to the original directory must ask again.
+    gate.emit('session/event', agent.session, { type: 'working-directory/change', data: { cwd: other } })
+    expect(gate.ledger.grantsOf('s-remember')).toEqual([])
+    cwd.current = dir
+    expect((await gate(callFor('c3'), allow)).kind).toBe('ask')
+  })
+
+  it('asks again after the target file is deleted and recreated at the same path', async () => {
+    const { gate, dir } = remembered()
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    gate.ledger.setRemember('c1', true)
+    settle(gate, 'allowed-once')
+    expect((await gate(callFor('c2'), allow)).kind).toBe('allow')
+
+    unlinkSync(join(dir, 'a.ts'))
+    writeFileSync(join(dir, 'a.ts'), 'new identity\n')
+    // Same path, same cwd, different inode: the stale grant must not match.
+    expect((await gate(callFor('c3'), allow)).kind).toBe('ask')
+  })
+
+  it('asks again when the target is replaced by a symlink', async () => {
+    const { gate, dir } = remembered()
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    gate.ledger.setRemember('c1', true)
+    settle(gate, 'allowed-once')
+    expect((await gate(callFor('c2'), allow)).kind).toBe('allow')
+
+    unlinkSync(join(dir, 'a.ts'))
+    writeFileSync(join(dir, 'victim.ts'), 'do not write\n')
+    symlinkSync(join(dir, 'victim.ts'), join(dir, 'a.ts'))
+    expect((await gate(callFor('c3'), allow)).kind).toBe('ask')
+  })
+
+  it('asks once more after remembering the creation of a freshly written file', async () => {
+    const { gate, dir } = remembered()
+    expect((await gate(callFor('c1', 'fresh.ts'), allow)).kind).toBe('ask')
+    gate.ledger.setRemember('c1', true)
+    settle(gate, 'allowed-once')
+    // At approval time `fresh.ts` was absent; the write creates a new inode, so the next
+    // write asks once more before the now-existing file can be remembered.
+    writeFileSync(join(dir, 'fresh.ts'), 'created\n')
+    expect((await gate(callFor('c2', 'fresh.ts'), allow)).kind).toBe('ask')
   })
 
   it('keeps asking after the user rejected it', async () => {
-    const gate = remembered()
-    await gate(call, allow)
+    const { gate } = remembered()
+    await gate(callFor('c1'), allow)
+    gate.ledger.setRemember('c1', true)
     settle(gate, 'rejected')
-    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('ask')
+    expect(gate.ledger.grantsOf('s-remember')).toEqual([])
+    expect((await gate(callFor('c2'), allow)).kind).toBe('ask')
   })
 
   it('keeps asking for apply_patch, which names several files', async () => {
-    const gate = remembered()
+    const { gate } = remembered()
     const patch = { callId: 'p1', name: 'apply_patch', arguments: { input: '*** Update File: a.ts\n@@\n-x\n+y' }, agent }
     expect((await gate(patch, allow)).kind).toBe('ask')
+    expect(gate.ledger.setRemember('p1', true)).toEqual({ available: false, requested: false })
     settle(gate, 'allowed-once', 'p1', 'r2')
     expect((await gate({ ...patch, callId: 'p2' }, allow)).kind).toBe('ask')
   })
 
   it('never remembers unless the setting is on', async () => {
-    const gate = mount({ approval: { overrideOf: () => 'ask' } })
-    await gate(call, allow)
+    const ws = workspace()
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, services: ws.services })
+    await gate(callFor('c1'), allow)
+    expect(gate.ledger.setRemember('c1', true)).toEqual({ available: false, requested: false })
     settle(gate, 'allowed-once')
-    expect((await gate({ ...call, callId: 'c2' }, allow)).kind).toBe('ask')
+    expect((await gate(callFor('c2'), allow)).kind).toBe('ask')
+  })
+
+  it('does not offer remember for a target it cannot bind (no working directory)', async () => {
+    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true } })
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    expect(gate.ledger.setRemember('c1', true)).toEqual({ available: false, requested: false })
+    settle(gate, 'allowed-once')
+    expect((await gate(callFor('c2'), allow)).kind).toBe('ask')
   })
 
   it('does not leak a grant into another session', async () => {
-    const gate = remembered()
-    await gate(call, allow)
+    const { gate } = remembered()
+    await gate(callFor('c1'), allow)
+    gate.ledger.setRemember('c1', true)
     settle(gate, 'allowed-once')
-    const other = { ...call, callId: 'c3', agent: { session: { id: 's-other' } } }
+    const other = { ...callFor('c3'), agent: { session: { id: 's-other' } } }
     expect((await gate(other, allow)).kind).toBe('ask')
   })
 })
 
 describe('installGate / session lifecycle', () => {
   it('releases a disposed session trail, preview and grants', async () => {
-    const gate = mount({ approval: { overrideOf: () => 'ask' }, config: { enabled: true, rememberApprovals: true } })
+    const dir = tempDir()
+    writeFileSync(join(dir, 'a.ts'), 'old\n')
+    const gate = mount({
+      approval: { overrideOf: () => 'ask' },
+      config: { enabled: true, rememberApprovals: true },
+      services: { workingDirectory: { ensure: async () => dir } },
+    })
     const session = { id: 's-disposed' }
     const call = { callId: 'd1', name: 'write', arguments: { file_path: 'a.ts', content: 'x\n' }, agent: { session } }
     expect((await gate(call, allow)).kind).toBe('ask')
+    expect(gate.ledger.setRemember('d1', true)).toEqual({ available: true, requested: true })
     gate.emit('session/event', session, { type: 'approval/asked', data: { id: 'r1', callId: 'd1' } })
     gate.emit('session/event', session, { type: 'approval/decided', data: { id: 'r1', outcome: 'allowed-once' } })
     expect(gate.ledger.entries('s-disposed')).toHaveLength(1)

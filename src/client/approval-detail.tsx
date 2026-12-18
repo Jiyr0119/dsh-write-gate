@@ -11,8 +11,8 @@
  * @module @jiyr0119/dsh-write-gate/client/approval-detail
  */
 import { useEffect, useId, useState } from 'react'
-import type { DiffHunk, DiffLine, PreviewDetail } from '../shared'
-import { gateFace } from './remote'
+import type { DetailPayload, DiffHunk, DiffLine, PreviewDetail, RememberState } from '../shared'
+import { gateFace, type GateFace } from './remote'
 import { diffStatText, fill } from './ui'
 
 /** Prefix glyph per line kind. */
@@ -312,12 +312,97 @@ export function DetailBody({ detail, t }: DetailBodyProps) {
 }
 
 /**
+ * Props of {@link RememberChoice}.
+ */
+export interface RememberChoiceProps {
+  /** Whether the call can be remembered and whether the user opted in. */
+  readonly state: RememberState
+  /** Disable the checkbox while the Host is applying a toggle. */
+  readonly busy?: boolean
+  /** Last failed toggle message, announced as an alert. */
+  readonly error?: string | null
+  /** Called with the requested checkbox value. */
+  readonly onToggle: (next: boolean) => void
+  /** Locale lookup. */
+  readonly t: (key: string) => string
+}
+
+/**
+ * The approval card's explicit “Remember this tool and file for this session” option.
+ *
+ * This is not the platform's Allow button: clicking Allow returns `allowed-once` and stays
+ * one-shot. Only ticking this box — and only when `rememberApprovals` is enabled — opts this
+ * call in to a session grant (see the Host's `writeGate.remember`). Rendered as a pure
+ * component so the accessible name, hint link and checked state are asserted from DOM.
+ * @param props - state, busy/error flags, toggle callback and locale lookup.
+ */
+export function RememberChoice({ state, busy = false, error = null, onToggle, t }: RememberChoiceProps) {
+  const hintId = useId()
+  if (!state.available && error === null) return null
+  return (
+    <div className="wg-remember">
+      <label className="wg-remember-label">
+        <input
+          type="checkbox"
+          className="wg-check-input wg-remember-input"
+          checked={state.requested}
+          disabled={busy || !state.available}
+          aria-describedby={hintId}
+          onChange={(event) => {
+            onToggle(event.target.checked)
+          }}
+        />
+        <span className="wg-remember-text">
+          <span className="wg-remember-title">{t('detail.remember')}</span>
+          <span className="wg-remember-hint" id={hintId}>
+            {t('detail.rememberHint')}
+          </span>
+        </span>
+      </label>
+      {error === null ? null : (
+        <p className="wg-msg wg-msg-bad wg-remember-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Send the explicit remember opt-in for one call and return the Host's resulting state.
+ *
+ * Kept separate from the component so the wiring (exact request shape, failure fallback,
+ * no call without a call id) is unit testable without a browser. The card's Allow button is
+ * untouched: ticking the box is the only path that can lead to a session grant.
+ * @param api - Remote face carrying `remember`.
+ * @param callId - tool call id the card is showing.
+ * @param remember - whether the user ticked the box.
+ * @returns the Host state, or `null` when the toggle failed or no call id exists.
+ */
+export async function sendRemember(
+  api: Pick<GateFace, 'remember'>,
+  callId: string,
+  remember: boolean,
+): Promise<RememberState | null> {
+  if (callId === '') return null
+  try {
+    const result = await api.remember({ callId, remember })
+    return result.ok ? result.value : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Render the preview captured for one tool call.
  * @param props - correlated tool call id and locale lookup.
  */
 export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
-  const [detail, setDetail] = useState<PreviewDetail | null>(null)
+  const [detail, setDetail] = useState<DetailPayload | null>(null)
   const [failed, setFailed] = useState(false)
+  const [remember, setRemember] = useState<RememberState | null>(null)
+  const [rememberBusy, setRememberBusy] = useState(false)
+  const [rememberFailed, setRememberFailed] = useState(false)
   const tr = t ?? ((key: string): string => key)
 
   useEffect(() => {
@@ -328,7 +413,10 @@ export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
     void api.detail({ callId }).then(
       (result) => {
         if (!live) return
-        if (result.ok) setDetail(result.value)
+        if (result.ok) {
+          setDetail(result.value)
+          setRemember(result.value.remember ?? null)
+        }
         else setFailed(true)
       },
       () => {
@@ -340,13 +428,62 @@ export function ApprovalDetail({ callId, t }: ApprovalDetailProps) {
     }
   }, [callId])
 
-  if (gateFace() === null) return <p className="wg-msg">{tr('detail.noRemote')}</p>
-  if (failed) return <p className="wg-msg wg-msg-bad">{tr('detail.failed')}</p>
-  if (detail === null) return null
-  // The Host keeps only the most recent previews; an evicted call must say so instead of
-  // rendering nothing at all.
-  if ((detail.text ?? '') === '' && (detail.hunks?.length ?? 0) === 0) {
-    return <p className="wg-msg">{tr('tab.noDetail')}</p>
+  /** Send the explicit remember opt-in; failures revert the box and announce an alert. */
+  const toggleRemember = (next: boolean): void => {
+    if (callId === undefined || callId === '') return
+    const api = gateFace()
+    if (api === null) return
+    setRememberBusy(true)
+    setRememberFailed(false)
+    void sendRemember(api, callId, next).then((state) => {
+      if (state === null) setRememberFailed(true)
+      else setRemember(state)
+    }).finally(() => setRememberBusy(false))
   }
-  return <DetailBody detail={detail} t={tr} />
+
+  if (gateFace() === null) {
+    return (
+      <p className="wg-msg" role="status">
+        {tr('detail.noRemote')}
+      </p>
+    )
+  }
+  if (failed) {
+    return (
+      <p className="wg-msg wg-msg-bad" role="alert">
+        {tr('detail.failed')}
+      </p>
+    )
+  }
+  if (detail === null) {
+    return (
+      <p className="wg-msg" role="status" aria-live="polite">
+        {tr('detail.loading')}
+      </p>
+    )
+  }
+  // The Host keeps only the most recent previews; an evicted call must say so instead of
+  // rendering nothing at all. The remember option is still offered when the call is
+  // pending, even if its diff was evicted.
+  const noPreview = (detail.text ?? '') === '' && (detail.hunks?.length ?? 0) === 0
+  return (
+    <>
+      {remember === null ? null : (
+        <RememberChoice
+          state={remember}
+          busy={rememberBusy}
+          error={rememberFailed ? tr('detail.rememberFailed') : null}
+          onToggle={toggleRemember}
+          t={tr}
+        />
+      )}
+      {noPreview ? (
+        <p className="wg-msg" role="status">
+          {tr('tab.noDetail')}
+        </p>
+      ) : (
+        <DetailBody detail={detail} t={tr} />
+      )}
+    </>
+  )
 }

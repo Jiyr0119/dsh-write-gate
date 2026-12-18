@@ -10,7 +10,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PANEL_ERRORS_NONE, clearError, reportError } from '../src/client/panel-errors'
-import { GrantList, PanelMessages, StatusBlock, statusLine } from '../src/client/panel'
+import { EmptyState, GrantList, PanelMessages, StatusBlock, collapseRowOnEscape, statusLine } from '../src/client/panel'
 import { DICTS } from '../src/client/locales'
 import type { StatusPayload } from '../src/shared'
 
@@ -188,5 +188,81 @@ describe('grant list / revoke accessible names', () => {
     // Two rows no longer expose the same bare "Revoke" name.
     expect(html).toContain('aria-label="Revoke write src/a.ts"')
     expect(html).toContain('aria-label="Revoke edit docs/b.md"')
+  })
+})
+
+describe('empty state / live announcement', () => {
+  const t = (key: string): string => DICTS.en[key] ?? key
+
+  it('renders the empty trail inside a polite status region', () => {
+    const html = renderToStaticMarkup(createElement(EmptyState, { t }))
+    expect(html).toContain('class="wg-empty"')
+    expect(html).toContain('role="status"')
+    expect(html).toContain('aria-live="polite"')
+    expect(html).toContain(t('tab.emptyTitle'))
+    expect(html).toContain(t('tab.emptyNote'))
+  })
+})
+
+describe('row Escape collapse', () => {
+  /** Minimal keydown event that records the handlers the row calls on it. */
+  function keydown(key: string): {
+    event: Parameters<typeof collapseRowOnEscape>[0]
+    state: { prevented: boolean; stopped: boolean; focused: boolean }
+  } {
+    const state = { prevented: false, stopped: false, focused: false }
+    return {
+      state,
+      event: {
+        key,
+        preventDefault: () => {
+          state.prevented = true
+        },
+        stopPropagation: () => {
+          state.stopped = true
+        },
+        currentTarget: {
+          querySelector: (selector: string) =>
+            selector === '.wg-row'
+              ? {
+                  focus: () => {
+                    state.focused = true
+                  },
+                }
+              : null,
+        },
+      },
+    }
+  }
+
+  it('collapses an expanded row on Escape, keeps focus on its button and stops the platform handler', () => {
+    const harness = keydown('Escape')
+    let collapsed = 0
+    const handled = collapseRowOnEscape(harness.event, true, () => {
+      collapsed += 1
+    })
+    expect(handled).toBe(true)
+    expect(collapsed).toBe(1)
+    expect(harness.state.prevented).toBe(true)
+    expect(harness.state.stopped).toBe(true)
+    expect(harness.state.focused).toBe(true)
+  })
+
+  it('ignores Escape on a collapsed row and other keys on an expanded row', () => {
+    const collapsed = keydown('Escape')
+    let calls = 0
+    expect(collapseRowOnEscape(collapsed.event, false, () => {
+      calls += 1
+    })).toBe(false)
+    expect(calls).toBe(0)
+    expect(collapsed.state.prevented).toBe(false)
+    expect(collapsed.state.focused).toBe(false)
+
+    const enter = keydown('Enter')
+    expect(collapseRowOnEscape(enter.event, true, () => {
+      calls += 1
+    })).toBe(false)
+    expect(calls).toBe(0)
+    expect(enter.state.prevented).toBe(false)
   })
 })

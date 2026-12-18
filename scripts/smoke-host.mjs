@@ -5,8 +5,9 @@
  * `tools/pre-execute` listener through the cases that matter: passthrough, ask, allowlist,
  * disabled, headless, a non-interactive approval policy, and an `apply_patch` preview.
  */
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const root = resolve(import.meta.dirname, '..')
@@ -202,15 +203,43 @@ if (refusedWrites !== 0) throw new Error('a refused write must never reach the t
 const refusedRow = throwing.ledger.entries('stub').find((entry) => entry.callId === 'smoke-refused')
 if (refusedRow?.outcome !== 'unavailable') throw new Error('a fail-closed refusal must leave an audit row')
 
-const rememberGate = mount({ enabled: true, rememberApprovals: true })
-const rememberedCall = { callId: 'smoke-1', name: 'write', arguments: { file_path: 'remember.ts', content: 'x\n' }, agent }
-const firstAsk = await rememberGate(rememberedCall, next)
-if (firstAsk.kind !== 'ask') throw new Error('a fresh call must be gated')
-rememberGate.emit('session/event', agent.session, { type: 'approval/asked', data: { id: 'smoke-r1', callId: 'smoke-1', toolName: 'write' } })
-rememberGate.emit('session/event', agent.session, { type: 'approval/decided', data: { id: 'smoke-r1', outcome: 'allowed-once' } })
-const remembered = await rememberGate({ ...rememberedCall, callId: 'smoke-2' }, next)
-if (remembered.kind !== 'allow') throw new Error('a granted tool+path must not ask again in the same session')
+// M8: the platform only ever returns `allowed-once`; a grant needs an explicit remember
+// opt-in (the card's checkbox) AND rememberApprovals, and is bound to cwd + file identity.
+const rememberDir = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-wg-smoke-')))
+try {
+  writeFileSync(join(rememberDir, 'remember.ts'), 'old\n')
+  const rememberGate = mount({ enabled: true, rememberApprovals: true }, 'ask', {
+    workingDirectory: { ensure: async () => rememberDir },
+  })
+  const rememberedCall = { callId: 'smoke-1', name: 'write', arguments: { file_path: 'remember.ts', content: 'x\n' }, agent }
+  const settle = (callId, requestId) => {
+    rememberGate.emit('session/event', agent.session, { type: 'approval/asked', data: { id: requestId, callId, toolName: 'write' } })
+    rememberGate.emit('session/event', agent.session, { type: 'approval/decided', data: { id: requestId, outcome: 'allowed-once' } })
+  }
+  const firstAsk = await rememberGate(rememberedCall, next)
+  if (firstAsk.kind !== 'ask') throw new Error('a fresh call must be gated')
+  settle('smoke-1', 'smoke-r1')
+  if (rememberGate.ledger.grantsOf('stub').length !== 0) throw new Error('allowed-once alone must not create a grant')
+  const oneShot = await rememberGate({ ...rememberedCall, callId: 'smoke-2' }, next)
+  if (oneShot.kind !== 'ask') throw new Error('clicking Allow without ticking Remember must ask again')
+  // Tick the explicit remember box on this pending call, then let the user allow it.
+  const optIn = rememberGate.ledger.setRemember('smoke-2', true)
+  if (!optIn.available || !optIn.requested) throw new Error('an explicit remember opt-in must be accepted')
+  settle('smoke-2', 'smoke-r2')
+  const remembered = await rememberGate({ ...rememberedCall, callId: 'smoke-3' }, next)
+  if (remembered.kind !== 'allow') throw new Error('a remembered tool+file must not ask again in the same session')
+  // Deleting and recreating the target changes its identity: the stale grant must not hit.
+  rmSync(join(rememberDir, 'remember.ts'))
+  writeFileSync(join(rememberDir, 'remember.ts'), 'recreated\n')
+  const recreated = await rememberGate({ ...rememberedCall, callId: 'smoke-4' }, next)
+  if (recreated.kind !== 'ask') throw new Error('a recreated file must be asked about again')
+  // A session working-directory change clears the session's grants.
+  rememberGate.emit('session/event', agent.session, { type: 'working-directory/change', data: { cwd: '/elsewhere' } })
+  if (rememberGate.ledger.grantsOf('stub').length !== 0) throw new Error('a working-directory change must clear grants')
+} finally {
+  rmSync(rememberDir, { recursive: true, force: true })
+}
 
 console.log(
-  `ok: ${manifest.name} gates writers, passes allowlisted paths, diffs readable targets, remembers session grants, and stands aside when it cannot prompt`,
+  `ok: ${manifest.name} gates writers, passes allowlisted paths, diffs readable targets, remembers only explicitly ticked approvals bound to cwd + file identity, and stands aside when it cannot prompt`,
 )

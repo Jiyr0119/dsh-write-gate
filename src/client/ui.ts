@@ -80,7 +80,7 @@ export const CSS = `
 .wg-filehead:focus-visible,
 .wg-hunkhead:focus-visible,
 .wg-ghost:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff);
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff);
   outline-offset: 1px;
   border-radius: 5px;
 }
@@ -103,21 +103,26 @@ export const CSS = `
 .wg-status-title {
   font-size: 12px;
   font-weight: 550;
-  color: currentColor;
+  color: var(--dsw-alias-label-primary, inherit);
 }
 .wg-status-note {
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, inherit);
   margin-top: 1px;
 }
-.wg-tone-ready { color: var(--dsw-alias-state-success-primary, #2f9e44); }
-.wg-tone-warn { color: var(--dsw-alias-state-warn-primary, #b8860b); }
-.wg-tone-off { color: var(--dsw-alias-label-secondary, inherit); }
-.wg-tone-degraded { color: var(--dsw-alias-state-error-primary, #e03131); }
+/* Tone lives in the 6px dot and the degraded banner's border/background, never in the
+   body text: the state tokens are icon-bright and fall below 4.5:1 as 11-12px copy on
+   white (success 2.3:1, warn 2.2:1). Text stays label-primary (18.9:1) and the row word
+   itself ("Allowed" / "Rejected") carries the meaning, so colour is never the only cue. */
+.wg-tone-ready, .wg-tone-warn, .wg-tone-off, .wg-tone-degraded { color: var(--dsw-alias-label-primary, inherit); }
+.wg-tone-ready .wg-dot { background: var(--dsw-alias-state-success-primary, #22c55e); }
+.wg-tone-warn .wg-dot { background: var(--dsw-alias-state-warn-primary, #f59e0b); }
+.wg-tone-off .wg-dot { background: var(--dsw-alias-label-secondary, #61666b); }
+.wg-tone-degraded .wg-dot { background: var(--dsw-alias-state-error-primary, #ec1313); }
 .wg-status.wg-tone-degraded {
   margin: 0 12px 12px;
   padding: 8px 10px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--dsw-alias-state-error-primary, #ec1313);
   border-radius: 8px;
   background: rgba(224, 49, 49, 0.08);
 }
@@ -216,12 +221,30 @@ export const CSS = `
   white-space: nowrap;
   color: var(--dsw-alias-label-primary, inherit);
 }
-.wg-outcome { flex: none; font-size: 11px; font-weight: 550; white-space: nowrap; }
-.wg-out-ok { color: var(--dsw-alias-state-success-primary, #2f9e44); }
-.wg-out-bad { color: var(--dsw-alias-state-error-primary, #e03131); }
-.wg-out-warn { color: var(--dsw-alias-state-warn-primary, #b8860b); }
-.wg-out-idle { color: var(--dsw-alias-label-secondary, inherit); }
-.wg-out-info { color: var(--dsw-alias-brand-primary, #4c8dff); }
+.wg-outcome {
+  flex: none;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+/* One 6px dot carries the outcome colour; the word next to it stays label-primary so the
+   light theme's bright success/warn tokens never become 11px body text. */
+.wg-outcome::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--wg-outcome-color, var(--dsw-alias-label-secondary, #61666b));
+  vertical-align: middle;
+}
+.wg-out-ok { --wg-outcome-color: var(--dsw-alias-state-success-primary, #22c55e); }
+.wg-out-bad { --wg-outcome-color: var(--dsw-alias-state-error-primary, #ec1313); }
+.wg-out-warn { --wg-outcome-color: var(--dsw-alias-state-warn-primary, #f59e0b); }
+.wg-out-idle { --wg-outcome-color: var(--dsw-alias-label-secondary, #61666b); }
+.wg-out-info { --wg-outcome-color: var(--dsw-alias-state-business-primary, #4c8dff); }
 .wg-detail { padding: 0 12px 8px; }
 .wg-row-chev { align-self: center; }
 
@@ -236,7 +259,19 @@ export const CSS = `
 .wg-empty-title { font-size: 12px; font-weight: 550; color: var(--dsw-alias-label-secondary, inherit); }
 .wg-empty-note { margin-top: 3px; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
 .wg-msg { margin: 0; padding: 6px 12px 12px; font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }
-.wg-msg-bad { color: var(--dsw-alias-state-error-primary, #e03131); }
+/* Error copy stays label-primary (red-600 is 4.498:1 on white, below AA for 11-12px); the
+   red left rule carries the error state, alongside role="alert" and the message itself. */
+.wg-msg-bad {
+  color: var(--dsw-alias-label-primary, inherit);
+  border-left: 2px solid var(--dsw-alias-state-error-primary, #ec1313);
+  padding-left: 10px;
+}
+.wg-remember-error {
+  margin: 6px 0 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: 11px;
+}
 .wg-exporting { display: flex; align-items: center; gap: 8px; }
 .wg-foot { padding: 0 12px 12px; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
 
@@ -266,7 +301,7 @@ export const CSS = `
   font-size: 12px;
   line-height: 1.5;
 }
-.wg-diff:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-diff:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff); outline-offset: 1px; }
 .wg-file + .wg-file { border-top: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22)); }
 .wg-filehead {
   position: sticky;
@@ -297,8 +332,10 @@ export const CSS = `
 .wg-dir { color: var(--dsw-alias-label-secondary, inherit); }
 .wg-name { color: var(--dsw-alias-label-primary, inherit); font-weight: 550; }
 .wg-stat { display: flex; gap: 5px; flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
-.wg-add { color: var(--dsw-alias-state-success-primary, #2f9e44); }
-.wg-del { color: var(--dsw-alias-state-error-primary, #e03131); }
+/* Diffstat numbers are 11px metadata: label-secondary passes AA on the file header
+   (5.5:1+) and on both diff tints; the bright state tokens are not body-text colours. */
+.wg-add { color: var(--dsw-alias-label-secondary, inherit); }
+.wg-del { color: var(--dsw-alias-label-secondary, inherit); }
 .wg-hunkhead {
   display: flex;
   align-items: center;
@@ -317,8 +354,8 @@ export const CSS = `
 .wg-hunkhead:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08)); color: var(--dsw-alias-label-secondary, inherit); }
 .wg-chev {
   flex: none;
-  width: 9px;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  width: 12px;
+  color: var(--dsw-alias-label-secondary, inherit);
   transition: transform 120ms ease;
 }
 .wg-chev.is-closed { transform: rotate(-90deg); }
@@ -335,13 +372,13 @@ export const CSS = `
   text-align: right;
   user-select: none;
   font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-tertiary, #8a8f98);
+  color: var(--dsw-alias-label-secondary, inherit);
 }
 .wg-line-add .wg-old, .wg-line-add .wg-new { background: var(--dsw-alias-file-diff-added-gutter, rgba(47,158,68,0.10)); }
 .wg-line-del .wg-old, .wg-line-del .wg-new { background: var(--dsw-alias-file-diff-deleted-gutter, rgba(224,49,49,0.10)); }
-.wg-sign { text-align: center; user-select: none; color: var(--dsw-alias-label-tertiary, #8a8f98); }
-.wg-line-add .wg-sign { color: var(--dsw-alias-file-diff-added-marker, #2f9e44); }
-.wg-line-del .wg-sign { color: var(--dsw-alias-file-diff-deleted-marker, #e03131); }
+.wg-sign { text-align: center; user-select: none; color: var(--dsw-alias-label-secondary, inherit); }
+.wg-line-add .wg-sign { color: var(--dsw-alias-file-diff-added-marker, #01a241); }
+.wg-line-del .wg-sign { color: var(--dsw-alias-file-diff-deleted-marker, #ba2723); }
 .wg-text { padding-right: 14px; color: var(--dsw-alias-label-primary, inherit); }
 /* Truncation consent notice: above the scroll frame so it is visible before deciding. */
 .wg-diff-banner {
@@ -363,11 +400,11 @@ export const CSS = `
   justify-content: center;
   width: 16px;
   height: 16px;
-  border: 1px solid currentColor;
+  border: 1px solid var(--dsw-alias-state-warn-primary, #f59e0b);
   border-radius: 50%;
   font-size: 11px;
   font-weight: 700;
-  color: var(--dsw-alias-state-warn-primary, #b8860b);
+  color: var(--dsw-alias-label-primary, inherit);
 }
 .wg-diff-banner-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wg-diff-banner-title { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary, inherit); }
@@ -392,6 +429,37 @@ export const CSS = `
   .wg-icon, .wg-chev, .wg-check-input { transition: none; }
 }
 
+/* ---------- approval card: explicit remember opt-in ---------- */
+.wg-remember {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.32));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1, transparent);
+}
+.wg-remember-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.wg-remember-input { margin-top: 2px; }
+.wg-remember-text { display: block; min-width: 0; }
+.wg-remember-title {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--dsw-alias-label-primary, inherit);
+}
+.wg-remember-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+
 /* ---------- settings ---------- */
 .wg-form { display: flex; flex-direction: column; gap: 4px; max-width: 560px; font-size: 13px; }
 .wg-field { padding: 7px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.14)); }
@@ -411,18 +479,25 @@ export const CSS = `
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 .wg-check-input:checked {
-  border-color: var(--dsw-alias-brand-primary, #4c8dff);
-  background-color: var(--dsw-alias-brand-primary, #4c8dff);
+  border-color: var(--dsw-alias-state-business-primary, #4c8dff);
+  background-color: var(--dsw-alias-state-business-primary, #4c8dff);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.6 6.3l2.3 2.3 4.5-4.6' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: center;
   background-size: 11px 11px;
 }
-.wg-check-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-check-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff); outline-offset: 1px; }
 .wg-check-input:disabled { opacity: 0.5; cursor: default; }
 .wg-field-title { display: block; font-weight: 550; }
 .wg-field-hint { display: block; margin-top: 3px; line-height: 1.5; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
-.wg-field-error { display: block; margin-top: 3px; font-size: 11px; color: var(--dsw-alias-state-error-primary, #e03131); }
+.wg-field-error {
+  display: block;
+  margin-top: 3px;
+  padding-left: 6px;
+  border-left: 2px solid var(--dsw-alias-state-error-primary, #ec1313);
+  font-size: 11px;
+  color: var(--dsw-alias-label-primary, inherit);
+}
 .wg-number-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .wg-input {
   width: 96px;
@@ -435,7 +510,7 @@ export const CSS = `
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.wg-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4c8dff); outline-offset: 1px; }
+.wg-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff); outline-offset: 1px; }
 .wg-input:disabled { opacity: 0.55; }
 .wg-note { margin: 8px 0 0; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
 `

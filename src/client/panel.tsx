@@ -10,6 +10,7 @@
  * @module @jiyr0119/dsh-write-gate/client/panel
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { AUDIT_ENTRY_CAP } from '../shared'
 import type { AuditEntry, DegradedReason, GrantView, StatusPayload } from '../shared'
 import { ApprovalDetail } from './approval-detail'
@@ -99,6 +100,53 @@ export function StatusBlock({ line }: { readonly line: StatusLine }) {
       </div>
     </div>
   )
+}
+
+/**
+ * The empty-trail state: the first thing a user sees before any gated write, and what a
+ * loading trail becomes. Carries `role="status"` so the switch from “Reading the trail…”
+ * to “No gated writes yet” is announced instead of silently swapping one node for another.
+ * @param props - locale lookup.
+ */
+export function EmptyState({ t }: { readonly t: (key: string) => string }) {
+  return (
+    <div className="wg-empty" role="status" aria-live="polite">
+      <div className="wg-empty-title">{t('tab.emptyTitle')}</div>
+      <div className="wg-empty-note">{t('tab.emptyNote')}</div>
+    </div>
+  )
+}
+
+/** Minimal keydown surface needed by {@link collapseRowOnEscape}; keeps the rule testable. */
+export interface RowEscapeEvent {
+  /** `KeyboardEvent.key`. */
+  readonly key: string
+  /** Cancel the default action. */
+  preventDefault(): void
+  /** Stop the platform's global Escape handling. */
+  stopPropagation(): void
+  /** The row element that received the bubbling keydown. */
+  readonly currentTarget: { querySelector(selector: string): unknown }
+}
+
+/**
+ * Collapse an expanded audit row on Escape and return focus to its row button.
+ *
+ * The handler sits on the `<li>` so Escape works from the row button, the diff region or a
+ * fold header inside it; focus is restored to the row button before the detail unmounts.
+ * @param event - the bubbling keydown event.
+ * @param expanded - whether this row is currently open.
+ * @param collapse - close the row.
+ * @returns whether Escape was handled.
+ */
+export function collapseRowOnEscape(event: RowEscapeEvent, expanded: boolean, collapse: () => void): boolean {
+  if (event.key !== 'Escape' || !expanded) return false
+  event.preventDefault()
+  event.stopPropagation()
+  const row = event.currentTarget.querySelector('.wg-row') as { focus?: () => void } | null
+  row?.focus?.()
+  collapse()
+  return true
 }
 
 /** Props of {@link GrantList}. */
@@ -418,10 +466,7 @@ export function Panel({ sessionId, t }: PanelProps) {
       ) : null}
 
       {empty && errors.load === null ? (
-        <div className="wg-empty">
-          <div className="wg-empty-title">{t('tab.emptyTitle')}</div>
-          <div className="wg-empty-note">{t('tab.emptyNote')}</div>
-        </div>
+        <EmptyState t={t} />
       ) : null}
 
       {newestFirst.length === 0 ? null : (
@@ -454,7 +499,15 @@ export function Panel({ sessionId, t }: PanelProps) {
                 </>
               )
               return (
-                <li key={key} className="wg-item">
+                <li
+                  key={key}
+                  className="wg-item"
+                  // Escape anywhere in an expanded row (the row button, the diff region or a
+                  // folding header) collapses it and returns focus to the row button.
+                  onKeyDown={(event: ReactKeyboardEvent<HTMLLIElement>) => {
+                    collapseRowOnEscape(event, expanded, () => setOpen(null))
+                  }}
+                >
                   {expandable ? (
                     <button
                       type="button"

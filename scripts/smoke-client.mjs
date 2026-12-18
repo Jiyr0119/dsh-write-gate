@@ -148,7 +148,7 @@ for (const owner of [
 }
 if (contribution === null) throw new Error('no Remote contribution was mounted')
 const methods = contribution.descriptors.map((descriptor) => descriptor.method).sort()
-if (methods.join(',') !== 'audit,detail,revoke,status') throw new Error(`unexpected Remote methods: ${methods.join(',')}`)
+if (methods.join(',') !== 'audit,detail,remember,revoke,status') throw new Error(`unexpected Remote methods: ${methods.join(',')}`)
 if (contribution.descriptors.some((descriptor) => descriptor.namespace !== 'writeGate')) {
   throw new Error('every Remote descriptor must target the writeGate namespace')
 }
@@ -176,6 +176,14 @@ if (detailPayload.files?.[0] !== 'a.ts' || detailPayload.truncated !== true) {
 }
 if (detailPayload.hunks?.[0]?.path !== 'a.ts') throw new Error('detail codec dropped the hunk path')
 if (detailPayload.summary !== 'write-gate: edit a.ts · 1 hunk · +1 -1') throw new Error('detail codec dropped the summary')
+// The approval card's explicit remember option travels with the detail payload.
+const rememberDetail = detailDescriptor.result.create().parse({
+  text: '', remember: { available: true, requested: false },
+})
+if (rememberDetail.remember?.available !== true || rememberDetail.remember?.requested !== false) {
+  throw new Error('detail codec dropped the remember opt-in state')
+}
+if (detailPayload.remember !== undefined) throw new Error('detail codec invented a remember state when the Host sent none')
 
 const auditDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'audit')
 const auditPayload = auditDescriptor.result.create().parse({
@@ -226,6 +234,25 @@ const revokeDescriptor = contribution.descriptors.find((descriptor) => descripto
 const revokePayload = revokeDescriptor.result.create().parse({ removed: true, grants: [] })
 if (revokePayload.removed !== true || revokePayload.grants?.length !== 0) {
   throw new Error('revoke codec did not parse the result')
+}
+
+// Explicit remember opt-in: a boolean toggle in, an availability/requested state out.
+const rememberDescriptor = contribution.descriptors.find((descriptor) => descriptor.method === 'remember')
+if (rememberDescriptor === undefined) throw new Error('missing remember Remote descriptor')
+const rememberRequest = rememberDescriptor.parameters[0].codec.create().parse({ callId: 'c1', remember: true })
+if (rememberRequest.callId !== 'c1' || rememberRequest.remember !== true) {
+  throw new Error('remember request codec did not parse callId/remember')
+}
+let badRememberRejected = false
+try {
+  rememberDescriptor.parameters[0].codec.create().parse({ callId: 'c1', remember: 'yes' })
+} catch {
+  badRememberRejected = true
+}
+if (!badRememberRejected) throw new Error('remember request codec accepted a non-boolean remember')
+const rememberResult = rememberDescriptor.result.create().parse({ available: true, requested: true })
+if (rememberResult.available !== true || rememberResult.requested !== true) {
+  throw new Error('remember result codec did not parse the opt-in state')
 }
 
 console.log(`ok: ${expectedId}/client registers the audit tab, approval detail, row config page and writeGate Remote`)

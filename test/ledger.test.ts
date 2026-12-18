@@ -8,24 +8,39 @@ import {
 import type { CallMeta } from '../src/host/ledger'
 
 const session = { id: 's1' }
-const meta: CallMeta = { tool: 'write', path: 'a.ts', key: 'write\u0000a.ts' }
+const BINDING = { cwdHash: 'c0ffee00c0ffee00', identity: 'file:1:2' }
+const KEY = grantKey('write', 'a.ts', BINDING) as string
+const meta: CallMeta = { tool: 'write', path: 'a.ts', key: KEY }
 
 /** Drive one complete approval round through the ledger. */
-function approve(ledger: SessionLedger, outcome: string, callId = 'c1', requestId = 'r1'): void {
+function approve(
+  ledger: SessionLedger,
+  outcome: string,
+  callId = 'c1',
+  requestId = 'r1',
+  remember = false,
+): void {
   ledger.noteAsk(callId, session, meta)
+  if (remember) expect(ledger.setRemember(callId, true)).toEqual({ available: true, requested: true })
   ledger.observe(session, { type: 'approval/asked', data: { id: requestId, callId, toolName: 'write' } })
   ledger.observe(session, { type: 'approval/decided', data: { id: requestId, outcome } })
 }
 
 describe('grantKey', () => {
-  it('keys write and edit by tool and path', () => {
-    expect(grantKey('write', 'a.ts')).toBe('write\u0000a.ts')
-    expect(grantKey('edit', 'a.ts')).toBe('edit\u0000a.ts')
+  it('binds tool and path to the cwd digest and target identity', () => {
+    expect(grantKey('write', 'a.ts', BINDING)).toBe('write\u0000a.ts\u0000c0ffee00c0ffee00\u0000file:1:2')
+    expect(grantKey('edit', 'a.ts', BINDING)).toBe('edit\u0000a.ts\u0000c0ffee00c0ffee00\u0000file:1:2')
+    // A different cwd or a recreated/symlinked target yields a different key, never a hit.
+    expect(grantKey('write', 'a.ts', { ...BINDING, cwdHash: 'ffffffffffffffff' })).not.toBe(grantKey('write', 'a.ts', BINDING))
+    expect(grantKey('write', 'a.ts', { ...BINDING, identity: 'file:9:9' })).not.toBe(grantKey('write', 'a.ts', BINDING))
   })
 
-  it('refuses a patch or a call without a path', () => {
-    expect(grantKey('apply_patch', undefined)).toBeNull()
-    expect(grantKey('write', undefined)).toBeNull()
+  it('refuses a patch, a call without a path, an unbound target, or a NUL in the path', () => {
+    expect(grantKey('apply_patch', undefined, BINDING)).toBeNull()
+    expect(grantKey('write', undefined, BINDING)).toBeNull()
+    expect(grantKey('write', 'a.ts', undefined)).toBeNull()
+    expect(grantKey('write', '', BINDING)).toBeNull()
+    expect(grantKey('write', 'a\u0000b', BINDING)).toBeNull()
   })
 })
 
@@ -52,19 +67,112 @@ describe('SessionLedger / audit fields', () => {
 })
 
 describe('SessionLedger / grants', () => {
-  it('remembers an allowed-once grant', () => {
+  it('promotes allowed-once to a grant only after the user explicitly ticks remember', () => {
+    const ledger = new SessionLedger()
+    approve(ledger, 'allowed-once', 'c1', 'r1', true)
+    expect(ledger.allows(session, KEY)).toBe(true)
+    expect(ledger.count(session)).toBe(1)
+  })
+
+  it('keeps allowed-once one-shot without an explicit remember opt-in (M8)', () => {
+    const ledger = new SessionLedger()
+    // The platform's Allow button returns `allowed-once`; no box ticked means no grant.
+    approve(ledger, 'allowed-once')
+    expect(ledger.allows(session, KEY)).toBe(false)
+    // No grant exists; the closed call stays opt-in-able only for a toggle that raced the
+    // Allow click, never automatically.
+    expect(ledger.rememberState('c1')).toEqual({ available: true, requested: false })
+    expect(ledger.count(session)).toBe(0)
+    // A later call to the same tool+path asks again.
+    ledger.noteAsk('c2', session, meta)
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r2', callId: 'c2' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r2', outcome: 'allowed-once' } })
+    expect(ledger.count(session)).toBe(0)
+  })
+
+  it('does not remember when the remember option is turned off', () => {
+    const ledger = new SessionLedger({ rememberEnabled: () => false })
+    ledger.noteAsk('c1', session, meta)
+    // Even a direct toggle is refused while the setting is off.
+    expect(ledger.setRemember('c1', true)).toEqual({ available: false, requested: false })
+    expect(ledger.rememberState('c1')).toEqual({ available: false, requested: false })
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r1', callId: 'c1' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r1', outcome: 'allowed-once' } })
+    expect(ledger.allows(session, KEY)).toBe(false)
+  })
+
+  it('keeps a non-opt-in allowed-once call opt-in-able for a racing toggle, then grants', () => {
     const ledger = new SessionLedger()
     approve(ledger, 'allowed-once')
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(true)
-    expect(ledger.count(session)).toBe(1)
+    expect(ledger.allows(session, KEY)).toBe(false)
+    // The remember RPC lost the race with the Allow click: the explicit opt-in still applies
+    // to that just-allowed call.
+    expect(ledger.setRemember('c1', true)).toEqual({ available: true, requested: true })
+    expect(ledger.allows(session, KEY)).toBe(true)
+  })
+
+  it('cancels a pending opt-in when the user unticks the box', () => {
+    const ledger = new SessionLedger()
+    ledger.noteAsk('c1', session, meta)
+    expect(ledger.rememberState('c1')).toEqual({ available: true, requested: false })
+    expect(ledger.setRemember('c1', true)).toEqual({ available: true, requested: true })
+    expect(ledger.rememberState('c1')).toEqual({ available: true, requested: true })
+    expect(ledger.setRemember('c1', false)).toEqual({ available: true, requested: false })
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r1', callId: 'c1' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r1', outcome: 'allowed-once' } })
+    expect(ledger.allows(session, KEY)).toBe(false)
+  })
+
+  it('offers remember only for a bound write/edit ask, never for apply_patch', () => {
+    const ledger = new SessionLedger()
+    ledger.noteAsk('p1', session, { tool: 'apply_patch', files: ['a.ts'], key: null })
+    expect(ledger.rememberState('p1')).toEqual({ available: false, requested: false })
+    expect(ledger.setRemember('p1', true)).toEqual({ available: false, requested: false })
+  })
+
+  it('clears grants and pending remember intent when the session changes cwd', () => {
+    const ledger = new SessionLedger()
+    approve(ledger, 'allowed-once', 'c1', 'r1', true)
+    expect(ledger.allows(session, KEY)).toBe(true)
+    ledger.noteAsk('c2', session, meta)
+    expect(ledger.setRemember('c2', true)).toEqual({ available: true, requested: true })
+
+    ledger.observe(session, { type: 'working-directory/change', data: { cwd: '/other' } })
+    expect(ledger.allows(session, KEY)).toBe(false)
+    expect(ledger.grantsOf('s1')).toEqual([])
+    // The pending ask for the old directory can no longer create a grant either.
+    expect(ledger.rememberState('c2')).toEqual({ available: false, requested: false })
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r2', callId: 'c2' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r2', outcome: 'allowed-once' } })
+    expect(ledger.count(session)).toBe(0)
+  })
+
+  it('drops every binding of one tool+path on revoke and lists one row for it', () => {
+    const ledger = new SessionLedger()
+    const other = { tool: 'write', path: 'a.ts', key: grantKey('write', 'a.ts', { cwdHash: 'aaaaaaaaaaaaaaaa', identity: 'file:3:4' }) }
+    approve(ledger, 'allowed-once', 'c1', 'r1', true)
+    ledger.noteAsk('c2', session, other)
+    ledger.setRemember('c2', true)
+    ledger.observe(session, { type: 'approval/asked', data: { id: 'r2', callId: 'c2' } })
+    ledger.observe(session, { type: 'approval/decided', data: { id: 'r2', outcome: 'allowed-once' } })
+    expect(ledger.count(session)).toBe(2)
+    // Both bindings are one displayed row: same tool + path as the user sees it.
+    expect(ledger.grantsOf('s1')).toEqual([{ tool: 'write', path: 'a.ts' }])
+    expect(ledger.revoke('s1', 'write', 'a.ts')).toBe(true)
+    expect(ledger.count(session)).toBe(0)
+    expect(ledger.grantsOf('s1')).toEqual([])
+    expect(ledger.revoke('s1', 'write', 'a.ts')).toBe(false)
+    // A late remember RPC for the revoked call must not silently re-add its grant.
+    expect(ledger.setRemember('c1', true)).toEqual({ available: false, requested: false })
+    expect(ledger.count(session)).toBe(0)
   })
 
   it('forgets a rejected or cancelled ask', () => {
     const ledger = new SessionLedger()
     approve(ledger, 'rejected')
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(false)
+    expect(ledger.allows(session, KEY)).toBe(false)
     approve(ledger, 'cancelled', 'c2', 'r2')
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(false)
+    expect(ledger.allows(session, KEY)).toBe(false)
   })
 
   it('ignores a decision that matches no ask of ours', () => {
@@ -76,8 +184,8 @@ describe('SessionLedger / grants', () => {
 
   it('keeps sessions apart', () => {
     const ledger = new SessionLedger()
-    approve(ledger, 'allowed-once')
-    expect(ledger.allows({ id: 's2' }, 'write\u0000a.ts')).toBe(false)
+    approve(ledger, 'allowed-once', 'c1', 'r1', true)
+    expect(ledger.allows({ id: 's2' }, KEY)).toBe(false)
   })
 
   it('does not remember when it never learned a call id', () => {
@@ -102,7 +210,7 @@ describe('SessionLedger / audit', () => {
     const ledger = new SessionLedger()
     ledger.noteRemembered(session, meta)
     expect(ledger.entries('s1')).toEqual([expect.objectContaining({ tool: 'write', path: 'a.ts', outcome: 'remembered' })])
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(false)
+    expect(ledger.allows(session, KEY)).toBe(false)
   })
 
   it('reports nothing for an unknown session', () => {
@@ -231,17 +339,17 @@ describe('SessionLedger / detail', () => {
   it('releases a disposed session, its previews and its grants', () => {
     const ledger = new SessionLedger()
     const other = { id: 's2' }
-    approve(ledger, 'allowed-once')
+    approve(ledger, 'allowed-once', 'c1', 'r1', true)
     ledger.noteDetail('c1', { text: 'preview-s1' }, session)
     ledger.noteDetail('o1', { text: 'preview-s2' }, other)
     ledger.noteAsk('o2', other, { ...meta, path: 'b.ts' })
     expect(ledger.entries('s1')).toHaveLength(1)
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(true)
+    expect(ledger.allows(session, KEY)).toBe(true)
 
     ledger.forgetSession(session)
     expect(ledger.entries('s1')).toEqual([])
     expect(ledger.detail('c1')).toBeUndefined()
-    expect(ledger.allows(session, 'write\u0000a.ts')).toBe(false)
+    expect(ledger.allows(session, KEY)).toBe(false)
     expect(ledger.grantsOf('s1')).toEqual([])
     expect(ledger.sessionOf('s1')).toBeUndefined()
     // The other session's trail, preview and pending ask stay intact.

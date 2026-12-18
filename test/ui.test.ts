@@ -70,12 +70,11 @@ describe('stylesheet / AA targets', () => {
   it('gives the small text controls a 24px target', () => {
     expect(CSS).toMatch(/\.wg-ghost \{[^}]*min-height: 24px/u)
     expect(CSS).toMatch(/\.wg-hunkhead \{[^}]*min-height: 24px/u)
+    expect(CSS).toMatch(/\.wg-remember-label \{[^}]*min-height: 24px/u)
   })
 
-  it('keeps label-tertiary for decoration/disabled only and promotes body metadata', () => {
-    // The final UX pass counted 15 occurrences; the three left are the chevron, diff line
-    // numbers and the diff sign — all decorative.
-    expect((CSS.match(/label-tertiary/gu) ?? []).length).toBe(3)
+  it('uses no label-tertiary text (light #81858c is 3.7:1) and keeps body metadata on secondary', () => {
+    expect((CSS.match(/label-tertiary/gu) ?? []).length).toBe(0)
     for (const selector of ['.wg-status-note', '.wg-label', '.wg-time', '.wg-msg', '.wg-foot', '.wg-field-hint', '.wg-note']) {
       const block = new RegExp(`${selector.replace('.', '\\.')} \\{[^}]*\\}`, 'u').exec(CSS)?.[0] ?? ''
       expect(block, selector).not.toBe('')
@@ -83,5 +82,48 @@ describe('stylesheet / AA targets', () => {
     expect(CSS).toMatch(/\.wg-status-note \{[^}]*label-secondary/u)
     expect(CSS).toMatch(/\.wg-msg \{[^}]*label-secondary/u)
     expect(CSS).toMatch(/\.wg-field-hint \{[^}]*label-secondary/u)
+    // Diff gutters/sign/stat, chevrons and error copy all moved off tertiary/red text.
+    for (const selector of ['.wg-old, .wg-new', '.wg-sign', '.wg-chev', '.wg-add', '.wg-del']) {
+      const block = new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} \\{[^}]*\\}`, 'u').exec(CSS)?.[0] ?? ''
+      expect(block, selector).toContain('label-secondary')
+    }
+  })
+
+  it('never uses a state token as body text colour: tone lives in dots, borders and rules', () => {
+    // Light state-success-primary (#22c55e) is 2.28:1 and state-warn-primary (#f59e0b) is
+    // 2.15:1 on white; red-600 is 4.498:1. All are below AA for 11-12px copy.
+    // `color:` as a whole property, not `background-color:` / `border-color:`.
+    expect(CSS).not.toMatch(/(?:^|[;{\s])color:\s*var\(--dsw-alias-state-/mu)
+    expect(CSS).toMatch(/\.wg-status-title \{[^}]*label-primary/u)
+    expect(CSS).toMatch(/\.wg-outcome \{[^}]*label-primary/u)
+    expect(CSS).toMatch(/\.wg-msg-bad \{[^}]*label-primary/u)
+    expect(CSS).toMatch(/\.wg-field-error \{[^}]*label-primary/u)
+    expect(CSS).toMatch(/\.wg-tone-ready, \.wg-tone-warn, \.wg-tone-off, \.wg-tone-degraded \{[^}]*label-primary/u)
+    // The colour that remains is a non-text cue: dot backgrounds / outcome dot custom prop.
+    expect(CSS).toMatch(/\.wg-out-ok \{ --wg-outcome-color: var\(--dsw-alias-state-success-primary/u)
+    expect(CSS).toMatch(/\.wg-tone-ready \.wg-dot \{ background: var\(--dsw-alias-state-success-primary/u)
+  })
+
+  it('has AA (>4.5:1) light fallbacks for every text colour on the surfaces it sits on', () => {
+    /** Relative luminance of a 6-digit hex colour. */
+    const luminance = (hex: string): number => {
+      const value = hex.replace('#', '')
+      const channels = [0, 2, 4].map((at) => Number.parseInt(value.slice(at, at + 2), 16) / 255)
+      const linear = channels.map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0)
+    }
+    const contrast = (a: string, b: string): number => {
+      const [high, low] = [luminance(a), luminance(b)].sort((left, right) => right - left)
+      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05)
+    }
+    const surfaces = ['#ffffff', '#f9fafb', '#e6f4e7', '#edf7ed', '#fce6e2', '#fdece9', '#fef5e7']
+    // label-secondary fallback is #61666b; label-primary fallback is #0f1115; warn banner title
+    // and error copy use label-primary; marker signs are decorative glyphs (aria-hidden).
+    for (const surface of surfaces) {
+      expect(contrast('#61666b', surface), `#61666b on ${surface}`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast('#0f1115', surface), `#0f1115 on ${surface}`).toBeGreaterThanOrEqual(4.5)
+    }
+    // The red token is a non-text rule; red-600 on white is not used for 11-12px copy.
+    expect(CSS).toMatch(/\.wg-msg-bad \{[^}]*border-left: 2px solid var\(--dsw-alias-state-error-primary/u)
   })
 })

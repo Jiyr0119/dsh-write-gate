@@ -8,13 +8,16 @@
  * @module @jiyr0119/dsh-write-gate/host/remote
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import { GATE_NAMESPACE } from '../shared'
 import type {
   AuditPayload,
   AuditRequest,
   DetailPayload,
   DetailRequest,
+  RememberPayload,
+  RememberRequest,
+  RememberState,
   RevokePayload,
   RevokeRequest,
   StatusPayload,
@@ -26,6 +29,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The owner refused a payload that failed business validation. */
     'write-gate/bad-request': { readonly field?: string }
+    /** A non-owner Peer tried to read or change a session-scoped surface. */
+    'write-gate/forbidden': { readonly endpoint: string }
   }
 }
 
@@ -39,6 +44,32 @@ function requireString(value: unknown, field: string): string {
     throw new RemoteError('write-gate/bad-request', `${field} must be a non-empty string`, { field })
   }
   return value
+}
+
+/**
+ * Refuse a non-owner Peer on a session-scoped Remote method.
+ *
+ * `RemoteInvocation` carries the calling Peer and its fixed principal, but no session
+ * identity (a Peer is a connection and may hold several sessions), so there is no safe way
+ * to bind a wire `sessionId` / `callId` to "the caller's session". The platform's own
+ * `remoteAccess` policy may still admit a non-owner principal (for example a share-viewer);
+ * this gate adds the stronger invariant that every `writeGate` surface is owner-only. The
+ * owner is never checked, and in-process calls outside a Remote invocation (tests, internal
+ * callers) see no invocation and pass.
+ * @param ctx - the service context, rebound to the current invocation by the Gateway.
+ * @param endpoint - endpoint name for the error detail.
+ */
+export function assertOwnerCaller(ctx: Context, endpoint: string): void {
+  let principal: unknown
+  try {
+    principal = principalOf(ctx.invocation)
+  } catch {
+    // A malformed invocation cannot prove owner; fail closed.
+    throw new RemoteError('write-gate/forbidden', `write-gate/${endpoint}: only the owner may use this surface`, { endpoint })
+  }
+  if (principal !== undefined) {
+    throw new RemoteError('write-gate/forbidden', `write-gate/${endpoint}: only the owner may use this surface`, { endpoint })
+  }
 }
 
 /** What the service needs from the gate to answer `status` and `revoke`. */
@@ -55,6 +86,17 @@ export interface StatusSource {
    * @returns whether it was removed, plus what is left.
    */
   revoke(sessionId: string, tool: string, path: string): RevokePayload
+  /**
+   * Remember opt-in state for one tool call, as the approval card's detail payload reports.
+   * @param callId - pending (or just allowed) tool call id.
+   */
+  rememberState(callId: string): RememberState
+  /**
+   * Set the user's explicit remember opt-in for one pending call.
+   * @param callId - pending tool call id.
+   * @param remember - whether the user checked the remember option.
+   */
+  remember(callId: string, remember: boolean): RememberState
 }
 
 /** Host half of the audit surface. */
@@ -84,6 +126,7 @@ export class WriteGateService extends TypertRemoteService {
   @Remote
   async audit(request: AuditRequest, signal: AbortSignal): Promise<AuditPayload> {
     signal.throwIfAborted()
+    assertOwnerCaller(this.ctx, 'audit')
     const sessionId = requireString(request?.sessionId, 'sessionId')
     return { entries: this.ledger.entries(sessionId) }
   }
@@ -97,8 +140,10 @@ export class WriteGateService extends TypertRemoteService {
   @Remote
   async detail(request: DetailRequest, signal: AbortSignal): Promise<DetailPayload> {
     signal.throwIfAborted()
+    assertOwnerCaller(this.ctx, 'detail')
     const callId = requireString(request?.callId, 'callId')
-    return this.ledger.detail(callId) ?? { text: '' }
+    const preview = this.ledger.detail(callId) ?? { text: '' }
+    return { ...preview, remember: this.source.rememberState(callId) }
   }
 
   /**
@@ -110,6 +155,7 @@ export class WriteGateService extends TypertRemoteService {
   @Remote
   async status(request: StatusRequest, signal: AbortSignal): Promise<StatusPayload> {
     signal.throwIfAborted()
+    assertOwnerCaller(this.ctx, 'status')
     const sessionId = requireString(request?.sessionId, 'sessionId')
     return this.source.describe(sessionId)
   }
@@ -123,9 +169,30 @@ export class WriteGateService extends TypertRemoteService {
   @Remote
   async revoke(request: RevokeRequest, signal: AbortSignal): Promise<RevokePayload> {
     signal.throwIfAborted()
+    assertOwnerCaller(this.ctx, 'revoke')
     const sessionId = requireString(request?.sessionId, 'sessionId')
     const tool = requireString(request?.tool, 'tool')
     const path = requireString(request?.path, 'path')
     return this.source.revoke(sessionId, tool, path)
+  }
+
+  /**
+   * Set the explicit “remember this tool and file for this session” opt-in for one call.
+   *
+   * The card's Allow button always returns `allowed-once`; without this opt-in (and the
+   * `rememberApprovals` setting) that one-shot never becomes a session grant.
+   * @param request - call id and whether the remember option is checked.
+   * @param signal - cancellation channel owned by the gateway.
+   * @returns whether the call can be remembered and whether it is now opted in.
+   */
+  @Remote
+  async remember(request: RememberRequest, signal: AbortSignal): Promise<RememberPayload> {
+    signal.throwIfAborted()
+    assertOwnerCaller(this.ctx, 'remember')
+    const callId = requireString(request?.callId, 'callId')
+    if (typeof request?.remember !== 'boolean') {
+      throw new RemoteError('write-gate/bad-request', 'remember must be a boolean', { field: 'remember' })
+    }
+    return this.source.remember(callId, request.remember)
   }
 }

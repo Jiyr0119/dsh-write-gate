@@ -44,6 +44,11 @@ That writes 2× device-scale PNGs:
 
 Each file is written twice: `assets/screenshots/en/` and `assets/screenshots/zh/`.
 
+The **live panel** capture, `assets/screenshots/zh/live-panel-dsh-0.3.0-rc.3-v0.10.2.png`, is not
+produced by this harness: it is a real run of the plugin inside DSH 0.3.0-rc.3 Web (isolated profile,
+1280×800 dark, Chinese UI) and is archived under `zh/` because of the Chinese interface. The harness
+shots above are historical component renders from earlier builds.
+
 ## What is real and what is not
 
 - **Real:** both plugin surfaces, their inline styles, the plugin's locale dictionaries,

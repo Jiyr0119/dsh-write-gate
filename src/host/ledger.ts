@@ -3,17 +3,24 @@
  * session has already earned.
  *
  * Two consumers share one correlation table: the gate itself (to stop asking for a
- * `(tool, path)` the user already approved) and the audit surface (to show what happened).
- * The correlation is two-step, mirroring the platform's audit pair — the call id
- * identifies the ask we returned, the approval id identifies the outcome — and only
- * `allowed-once` becomes a grant.
+ * `(tool, path)` the user already explicitly allowed and remembered) and the audit surface
+ * (to show what happened). The correlation is two-step, mirroring the platform's audit
+ * pair — the call id identifies the ask we returned, the approval id identifies the
+ * outcome.
+ *
+ * **`allowed-once` is not a session grant.** The platform's tool-approval card only ever
+ * returns `allowed-once`; this ledger promotes it only when the user explicitly ticked the
+ * card's “Remember” option for that call (via {@link SessionLedger.setRemember}) and the
+ * live `rememberApprovals` setting is enabled. A grant key also carries the cwd digest and
+ * target file identity (see {@link GrantBinding}), and a session working-directory change
+ * clears the session's grants.
  *
  * Pure state machine over `session/event` payloads, so it is unit tested without Cordis.
  *
  * @module @jiyr0119/dsh-write-gate/host/ledger
  */
 import { AUDIT_ENTRY_CAP } from '../shared'
-import type { AuditEntry, AuditOutcome, DegradedReason, PreviewDetail } from '../shared'
+import type { AuditEntry, AuditOutcome, DegradedReason, PreviewDetail, RememberState } from '../shared'
 
 /**
  * Human-readable trail reason for a call the gate acted on without asking.
@@ -46,10 +53,34 @@ interface PendingAsk {
   readonly session: object
   /** Session id used by the audit index, when the session exposes one. */
   readonly sessionId: string | undefined
+  /** Tool call id, when the ask has one; the handle the card's remember toggle uses. */
+  readonly callId: string | undefined
   /** Grant key this ask would remember. */
-  readonly key: string
+  key: string
+  /** Whether the user explicitly opted this call in to being remembered. */
+  remember: boolean
   /** Audit entry to settle, when the call is being audited. */
   readonly entry: AuditEntry | undefined
+}
+
+/** A recently settled ask kept so a late remember toggle can still opt in. */
+interface RecentAsk {
+  /** Session the ask belonged to. */
+  readonly session: object
+  /** Session id for the audit index, when the session exposes one. */
+  readonly sessionId: string | undefined
+  /** Grant key this ask would remember. */
+  readonly key: string
+  /** Closed outcome; only `allowed-once` can be opted into after the fact. */
+  readonly outcome: AuditOutcome
+}
+
+/** What one remembered grant is bound to besides its tool and path. */
+export interface GrantBinding {
+  /** Short digest of the session's canonical working directory. */
+  readonly cwdHash: string
+  /** Target identity: `file:<dev>:<ino>` (or size/mtime fallback), or `absent:<parent>` for a new file. */
+  readonly identity: string
 }
 
 /** What a caller knows about the call it is gating. */
@@ -66,6 +97,9 @@ export interface CallMeta {
 
 /** Bounds: a long session must not grow these maps without limit. */
 const MAX_PENDING = 256
+
+/** Recently settled asks kept for a late remember opt-in; bounded like the pending map. */
+const MAX_RECENT = 64
 
 /** Session objects kept for grant lookups by id; the WeakMap would not be enumerable. */
 const MAX_SESSIONS = 64
@@ -123,11 +157,13 @@ export interface GrantReport {
   readonly path: string
 }
 
-/** Split a grant key back into its tool and path. */
+/** Split a grant key (`tool\0path\0cwdHash\0identity`) back into its tool and path. */
 function splitKey(key: string): GrantReport | undefined {
-  const at = key.indexOf('\u0000')
-  if (at <= 0) return undefined
-  return { tool: key.slice(0, at), path: key.slice(at + 1) }
+  const parts = key.split('\u0000')
+  if (parts.length !== 4) return undefined
+  const [tool, path, cwdHash, identity] = parts
+  if (tool === '' || path === '' || cwdHash === '' || identity === '') return undefined
+  return { tool, path }
 }
 
 /** Read a string field from an unknown payload. */
@@ -145,8 +181,14 @@ function idOf(session: object): string | undefined {
 
 /** Memory of asks, outcomes and grants. */
 export class SessionLedger {
+  /** Live “remember” opt-in gate: false when `rememberApprovals` is off. */
+  private readonly rememberEnabled: () => boolean
   /** Our asks, keyed by the call id the audit event carries. */
   private readonly byCall = new Map<string, PendingAsk>()
+  /** Pending asks keyed by call id, independent of whether `approval/asked` arrived yet. */
+  private readonly pending = new Map<string, PendingAsk>()
+  /** Recently allowed-once asks, so a remember toggle that loses the race still opts in. */
+  private readonly recent = new Map<string, RecentAsk>()
   /** Our asks, keyed by the approval request id once `approval/asked` arrives. */
   private readonly byRequest = new Map<string, PendingAsk>()
   /** Grants per session; the `WeakMap` lets a finished session be collected. */
@@ -170,6 +212,14 @@ export class SessionLedger {
   private detailBytes = 0
 
   /**
+   * @param options - live remember gate; defaults to enabled so pure-state unit tests can
+   *   opt in explicitly. `installGate` wires the real `rememberApprovals` setting here.
+   */
+  constructor(options: { readonly rememberEnabled?: () => boolean } = {}) {
+    this.rememberEnabled = options.rememberEnabled ?? (() => true)
+  }
+
+  /**
    * Park the ask about to be returned so its outcome can be attributed to this key.
    * @param callId - tool call id the audit pair will carry.
    * @param session - session the call belongs to.
@@ -179,7 +229,11 @@ export class SessionLedger {
     if (callId === undefined) return
     const entry = this.append(session, meta.tool, meta.path, 'asked', callId, meta.files)
     if (this.byCall.size >= MAX_PENDING) this.byCall.delete(this.byCall.keys().next().value as string)
-    this.byCall.set(callId, { session, sessionId: idOf(session), key: meta.key ?? '', entry })
+    const ask: PendingAsk = { session, sessionId: idOf(session), callId, key: meta.key ?? '', remember: false, entry }
+    this.byCall.set(callId, ask)
+    if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string)
+    this.pending.set(callId, ask)
+    this.recent.delete(callId)
   }
 
   /**
@@ -240,6 +294,14 @@ export class SessionLedger {
    */
   observe(session: object, event: AuditEvent): void {
     const { data } = event
+    // A session that moves its working directory invalidates every grant it held: the
+    // grants were approved for targets resolved from the old directory. The key check
+    // would miss anyway (the cwd digest is part of the key); clearing also empties the
+    // user-visible list and drops pending “remember” intent for a now-stale target.
+    if (event.type === 'working-directory/change' || event.type === 'workspace-root/change') {
+      this.clearGrants(session)
+      return
+    }
     if (event.type === 'approval/asked') {
       const callId = text(data, 'callId')
       const id = text(data, 'id')
@@ -262,16 +324,17 @@ export class SessionLedger {
       ask.entry.outcome = outcome === 'allowed-once' ? 'allowed-once' : outcome === 'rejected' ? 'rejected' : outcome === 'cancelled' ? 'cancelled' : 'unavailable'
       ask.entry.at = Date.now()
     }
+    this.pending.delete(ask.callId ?? '')
     if (outcome !== 'allowed-once') return
-    const owned = this.granted.get(ask.session) ?? new Set<string>()
-    owned.add(ask.key)
-    this.granted.set(ask.session, owned)
-    if (ask.sessionId !== undefined) {
-      const byId = this.grantedById.get(ask.sessionId) ?? new Set<string>()
-      byId.add(ask.key)
-      this.grantedById.set(ask.sessionId, byId)
-      this.rememberSession(ask.sessionId, ask.session)
+    // `allowed-once` is the platform's only grant, and the card's Allow button always
+    // returns it. Promote it to a session grant ONLY when the user explicitly ticked the
+    // card's remember opt-in for this call and the setting is still enabled.
+    if (ask.key !== '' && ask.remember && this.rememberEnabled()) {
+      this.addGrant(ask.session, ask.sessionId, ask.key)
     }
+    // Keep the settled ask briefly: a remember RPC that raced the Allow click can still
+    // apply to this allowed-once call (it was an explicit opt-in either way).
+    if (ask.key !== '') this.rememberRecent(ask)
     void session
   }
 
@@ -282,6 +345,77 @@ export class SessionLedger {
    */
   allows(session: object, key: string): boolean {
     return this.granted.get(session)?.has(key) ?? false
+  }
+
+  /**
+   * Explicit “remember this call” opt-in from the approval card.
+   *
+   * Only a pending call (or an `allowed-once` call that settled moments ago) can opt in;
+   * without an explicit opt-in an `allowed-once` outcome never becomes a session grant.
+   * @param callId - tool call id the card is showing.
+   * @param remember - whether the user checked the remember option.
+   * @returns the resulting state; `available: false` when remembering is off or the call
+   *   cannot be remembered (for example `apply_patch`).
+   */
+  setRemember(callId: string, remember: boolean): RememberState {
+    if (!this.rememberEnabled()) return { available: false, requested: false }
+    const ask = this.pending.get(callId)
+    if (ask !== undefined) {
+      if (ask.key === '') return { available: false, requested: false }
+      ask.remember = remember
+      return { available: true, requested: remember }
+    }
+    const recent = this.recent.get(callId)
+    if (recent !== undefined) {
+      if (remember) this.addGrant(recent.session, recent.sessionId, recent.key)
+      return { available: true, requested: remember || this.granted.get(recent.session)?.has(recent.key) === true }
+    }
+    return { available: false, requested: false }
+  }
+
+  /**
+   * Remember state for one call, as the card's detail payload reports it.
+   * @param callId - tool call id the card is showing.
+   */
+  rememberState(callId: string): RememberState {
+    if (!this.rememberEnabled()) return { available: false, requested: false }
+    const ask = this.pending.get(callId)
+    if (ask !== undefined) {
+      return ask.key === '' ? { available: false, requested: false } : { available: true, requested: ask.remember }
+    }
+    const recent = this.recent.get(callId)
+    if (recent !== undefined) {
+      return { available: true, requested: this.granted.get(recent.session)?.has(recent.key) === true }
+    }
+    return { available: false, requested: false }
+  }
+
+  /**
+   * Drop every grant and pending remember opt-in of a session (cwd change, or the setting
+   * being turned off). Grants never outlive the scope they were approved in.
+   * @param sessionOrId - session object, or its id as the client knows it.
+   */
+  clearGrants(sessionOrId: object | string): void {
+    const sessionId = typeof sessionOrId === 'string' ? sessionOrId : idOf(sessionOrId)
+    if (typeof sessionOrId === 'string') {
+      this.grantedById.delete(sessionOrId)
+      const known = this.sessionsById.get(sessionOrId)
+      if (known !== undefined) this.granted.delete(known)
+    } else {
+      this.granted.delete(sessionOrId)
+      if (sessionId !== undefined) this.grantedById.delete(sessionId)
+    }
+    const matches = (candidate: PendingAsk | RecentAsk): boolean =>
+      typeof sessionOrId === 'string'
+        ? candidate.sessionId === sessionOrId
+        : candidate.session === sessionOrId || (sessionId !== undefined && candidate.sessionId === sessionId)
+    for (const ask of this.pending.values()) {
+      if (!matches(ask)) continue
+      ask.remember = false
+      // The target this pending ask was bound to is no longer the scope in force.
+      ask.key = ''
+    }
+    for (const [callId, recent] of this.recent) if (matches(recent)) this.recent.delete(callId)
   }
 
   /**
@@ -300,9 +434,16 @@ export class SessionLedger {
     const keys = this.grantedById.get(sessionId)
     if (keys === undefined) return []
     const reports: GrantReport[] = []
+    const seen = new Set<string>()
     for (const key of keys) {
       const report = splitKey(key)
-      if (report !== undefined) reports.push(report)
+      if (report === undefined) continue
+      // A session can hold grants for the same path under different cwds/identities; the
+      // settings surface lists one revocable row per tool + path.
+      const row = `${report.tool}\u0000${report.path}`
+      if (seen.has(row)) continue
+      seen.add(row)
+      reports.push(report)
     }
     return reports
   }
@@ -323,12 +464,30 @@ export class SessionLedger {
    * @returns whether a grant was removed.
    */
   revoke(sessionId: string, tool: string, path: string): boolean {
-    const key = `${tool}\u0000${path}`
+    // Grants are keyed by tool + path + cwd digest + target identity; revoking a displayed
+    // `(tool, path)` row drops every binding of that pair in this session.
+    if (tool === '' || path === '' || tool.includes('\u0000') || path.includes('\u0000')) return false
+    const prefix = `${tool}\u0000${path}\u0000`
     const byId = this.grantedById.get(sessionId)
-    if (byId === undefined || !byId.delete(key)) return false
+    if (byId === undefined) return false
+    let removed = false
+    for (const key of [...byId]) {
+      if (key.startsWith(prefix)) {
+        byId.delete(key)
+        removed = true
+      }
+    }
+    if (!removed) return false
     if (byId.size === 0) this.grantedById.delete(sessionId)
     const session = this.sessionsById.get(sessionId)
-    if (session !== undefined) this.granted.get(session)?.delete(key)
+    if (session !== undefined) {
+      const owned = this.granted.get(session)
+      if (owned !== undefined) for (const key of [...owned]) if (key.startsWith(prefix)) owned.delete(key)
+    }
+    // A revoked binding must not be re-added by a late remember toggle for the same call.
+    for (const [callId, recent] of this.recent) {
+      if (recent.sessionId === sessionId && recent.key.startsWith(prefix)) this.recent.delete(callId)
+    }
     return true
   }
 
@@ -388,6 +547,41 @@ export class SessionLedger {
       ask.session === session || (sessionId !== undefined && ask.sessionId === sessionId)
     for (const [callId, ask] of this.byCall) if (ownedBy(ask)) this.byCall.delete(callId)
     for (const [requestId, ask] of this.byRequest) if (ownedBy(ask)) this.byRequest.delete(requestId)
+    for (const [callId, ask] of this.pending) if (ownedBy(ask)) this.pending.delete(callId)
+    for (const [callId, recent] of this.recent) {
+      if (recent.session === session || (sessionId !== undefined && recent.sessionId === sessionId)) this.recent.delete(callId)
+    }
+  }
+
+  /** Add one grant to both views of the session. */
+  private addGrant(session: object, sessionId: string | undefined, key: string): void {
+    if (key === '') return
+    let owned = this.granted.get(session)
+    if (owned === undefined) {
+      owned = new Set()
+      this.granted.set(session, owned)
+    }
+    owned.add(key)
+    if (sessionId !== undefined) {
+      let byId = this.grantedById.get(sessionId)
+      if (byId === undefined) {
+        byId = new Set()
+        this.grantedById.set(sessionId, byId)
+      }
+      byId.add(key)
+      this.rememberSession(sessionId, session)
+    }
+  }
+
+  /** Remember one settled allowed-once ask for a late remember opt-in. */
+  private rememberRecent(ask: PendingAsk): void {
+    const callId = ask.callId
+    if (callId === undefined || ask.key === '') return
+    if (this.recent.size >= MAX_RECENT) {
+      const oldest = this.recent.keys().next().value as string | undefined
+      if (oldest !== undefined) this.recent.delete(oldest)
+    }
+    this.recent.set(callId, { session: ask.session, sessionId: ask.sessionId, key: ask.key, outcome: 'allowed-once' })
   }
 
   /** Drop one cached preview and keep the byte total in sync. */
@@ -456,11 +650,23 @@ export class SessionLedger {
 const REMEMBERED_TOOLS = new Set(['write', 'edit'])
 
 /**
- * Grant key for one call, or `null` when this call must always be asked.
+ * Grant key for one call, or `null` when this call cannot be remembered.
+ *
+ * The key binds the tool and the path exactly as the tool supplied it to the session's
+ * canonical cwd digest and the target's identity: moving the working directory, deleting
+ * and recreating the target, or turning it into a symlink all produce a different key, so
+ * a stale grant can never be reused for another file. `apply_patch` (several files) and
+ * calls without a target are never rememberable.
  * @param tool - tool name.
  * @param path - target path, when the tool has exactly one.
+ * @param binding - cwd digest + target identity from {@link resolveGrantBinding}.
  */
-export function grantKey(tool: string, path: string | undefined): string | null {
-  if (path === undefined || !REMEMBERED_TOOLS.has(tool)) return null
-  return `${tool}\u0000${path}`
+export function grantKey(tool: string, path: string | undefined, binding: GrantBinding | undefined): string | null {
+  if (path === undefined || path === '' || !REMEMBERED_TOOLS.has(tool)) return null
+  if (binding === undefined || binding.cwdHash === '' || binding.identity === '') return null
+  if (
+    tool.includes('\u0000') || path.includes('\u0000')
+    || binding.cwdHash.includes('\u0000') || binding.identity.includes('\u0000')
+  ) return null
+  return `${tool}\u0000${path}\u0000${binding.cwdHash}\u0000${binding.identity}`
 }

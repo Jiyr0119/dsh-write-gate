@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.10.0** · 目标平台:**DSH 0.3.0-rc.1**
+> 基线:**v0.10.2** · 目标平台:**DSH 0.3.0-rc.1**
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 221 个用例 + host/client 双冒烟 |
+| 质量 | 280 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -72,6 +72,16 @@
 - 新增展示元数据:icon、en/zh locale、DETAIL 文档与 640×300 预览图,插件管理器不再回退到 npm 包名、
   双语长描述与默认图形;
 - 验收已覆盖:审计导出 15 例、窗口对齐 3 例、展示元数据契约 9 例、文案键一致性 4 例;构建与双冒烟通过。
+
+### 0.10.2 — 授权语义与调用方边界 · 规模 S · ✅ v0.10.2
+
+- 会话授权需在卡片显式勾选「记住」且 `rememberApprovals` 开启;仅 `allowed-once` 不再自动升级为
+  会话授权;键绑定会话 + `realpath(cwd)` 摘要 + 工具 + 路径 + 目标 `dev:ino`(退化 `size:mtime`),
+  命中前重新 `lstat`,cwd 变化清空;删除重建/符号链接重新询问;`apply_patch` 永不记忆。
+- `writeGate` 全部 Remote 方法 owner-only,非 owner principal 返回 `write-gate/forbidden`;会话级
+  绑定因平台 `RemoteInvocation` 无会话身份而仍为残余(见 README 信任边界)。
+- 无障碍 AA:移除全部 `label-tertiary` 文本、状态色退出正文、错误/状态点与边线承载语义、
+  Escape 收起行、空态/详情加载 live;测试 239 → 280,双冒烟覆盖显式记住与重建/cwd 变化。
 
 ## 2. 路线图 / Roadmap
 

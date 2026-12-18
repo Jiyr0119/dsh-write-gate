@@ -7,7 +7,7 @@
  *
  * @module @jiyr0119/dsh-write-gate/client
  */
-import type { AuditEntry, DegradedReason, DetailPayload, DiffHunk, DiffLine, GrantView, RevokePayload, StatusPayload } from '../shared'
+import type { AuditEntry, DegradedReason, DetailPayload, DiffHunk, DiffLine, GrantView, RememberPayload, RememberState, RevokePayload, StatusPayload } from '../shared'
 import { GATE_NAMESPACE, PACKAGE_NAME } from '../shared'
 
 /** One Remote failure as it crosses the wire. */
@@ -66,6 +66,7 @@ export interface GateFace {
   detail(request: { readonly callId: string }, signal?: AbortSignal): Promise<RemoteResultLike<DetailPayload>>
   status(request: { readonly sessionId: string }, signal?: AbortSignal): Promise<RemoteResultLike<StatusPayload>>
   revoke(request: { readonly sessionId: string; readonly tool: string; readonly path: string }, signal?: AbortSignal): Promise<RemoteResultLike<RevokePayload>>
+  remember(request: { readonly callId: string; readonly remember: boolean }, signal?: AbortSignal): Promise<RemoteResultLike<RememberPayload>>
 }
 
 /** The outcomes the Host can report. */
@@ -162,16 +163,41 @@ function parseHunk(value: unknown): DiffHunk {
   }
 }
 
+/** Remember opt-in state off the wire; `undefined` when an older Host does not offer it. */
+function parseRemember(value: unknown): RememberState | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  if (typeof raw.available !== 'boolean' || typeof raw.requested !== 'boolean') return undefined
+  return { available: raw.available, requested: raw.requested }
+}
+
 const DETAIL_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/detail:result`, (value) => {
   const raw = asRecord(value, 'detail.result')
+  const remember = parseRemember(raw.remember)
   return {
     text: asString(raw.text, 'detail.result.text'),
     ...(raw.summary === undefined ? {} : { summary: asString(raw.summary, 'detail.result.summary') }),
     ...(Array.isArray(raw.hunks) ? { hunks: raw.hunks.map(parseHunk) } : {}),
     ...(Array.isArray(raw.files) ? { files: raw.files.map((entry) => asString(entry, 'detail.files[]')) } : {}),
     ...(raw.truncated === true ? { truncated: true } : {}),
+    ...(remember === undefined ? {} : { remember }),
   }
 }, 'captured preview text plus structured hunks when available.')
+
+const REMEMBER_REQUEST = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/remember:request`, (value) => {
+  const raw = asRecord(value, 'remember.request')
+  const remember = raw.remember
+  if (typeof remember !== 'boolean') throw new TypeError('remember.request.remember must be a boolean')
+  return { callId: asString(raw.callId, 'remember.request.callId'), remember }
+}, 'explicit remember opt-in for one pending call.')
+
+const REMEMBER_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/remember:result`, (value) => {
+  const raw = asRecord(value, 'remember.result')
+  if (typeof raw.available !== 'boolean' || typeof raw.requested !== 'boolean') {
+    throw new TypeError('remember.result must report available and requested booleans')
+  }
+  return { available: raw.available, requested: raw.requested } satisfies RememberState
+}, 'whether the call can be remembered and whether it is now opted in.')
 
 const STATUS_RESULT = codec(`${PACKAGE_NAME}#${GATE_NAMESPACE}/status:result`, (value) => {
   const raw = asRecord(value, 'status.result')
@@ -258,6 +284,17 @@ export const GATE_CONTRIBUTION: GateContribution = {
       cancellation: { parameter: 'signal' },
       result: REVOKE_RESULT,
       description: 'Drop one remembered grant.',
+    },
+    {
+      id: `${PACKAGE_NAME}#${GATE_NAMESPACE}/remember`,
+      service: GATE_NAMESPACE,
+      namespace: GATE_NAMESPACE,
+      method: 'remember',
+      invocation: { kind: 'direct' },
+      parameters: [{ name: 'request', wire: 'request', source: 'json', codec: REMEMBER_REQUEST }],
+      cancellation: { parameter: 'signal' },
+      result: REMEMBER_RESULT,
+      description: 'Set the explicit remember opt-in for one pending approval.',
     },
   ],
 }

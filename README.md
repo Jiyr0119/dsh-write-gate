@@ -10,7 +10,15 @@ the tool body runs.
 > (the composer takeover you already know) is where the user decides. The browser half is read-only: the audit
 > tab and the card detail slot can both be missing without affecting the gate.
 
-## Screenshots
+## Live panel
+
+![The write gate live panel in DSH 0.3.0-rc.3](assets/screenshots/zh/live-panel-dsh-0.3.0-rc.3-v0.10.2.png)
+
+*Real run — not a fixture: DSH **0.3.0-rc.3** Web captured in an isolated profile (1280×800, dark theme, Chinese UI), with this plugin's v0.10.2 「写入闸门」 tab open in the right sidebar; the label on the shot names the package and version.*
+
+## Historical screenshots
+
+*Historical component renders from earlier builds with deterministic fixtures (English UI):*
 
 ![The write gate inside DSH: the approval card with a structured diff, and the audit tab](assets/screenshots/en/overview.png)
 
@@ -35,7 +43,7 @@ the tool body runs.
 
 *The row's settings page: the two switches and the two character budgets, written straight through the platform's `configForms` service.*
 
-Every surface is rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`pnpm screenshots`) — the window chrome is a mock, what it holds is what ships.
+Historical screenshots rendered from the real components with deterministic fixtures by [`tools/screenshot/`](tools/screenshot/) (`pnpm screenshots`) — the window chrome is a mock, what it holds is what ships. The real DSH 0.3.0-rc.3 capture is the Live panel above.
 
 </details>
 
@@ -52,9 +60,14 @@ Every surface is rendered from the real components with deterministic fixtures b
 - **Composes with other policy** — the gate calls `next()` first; if downstream policy (permissions, auto
   review) already denies or cancels, that decision stands and no dialog appears. An ask raised downstream keeps
   its reason and gains this gate's preview.
-- **Remembers a grant for the session (opt-in)** — the platform only ever grants `allowed-once`; with
-  `rememberApprovals` the gate remembers "this tool, this path, approved" for the rest of the session and stops
-  asking. Off by default, because it trades prompts for silent repeats.
+- **Remembers a grant only when you explicitly tick “Remember”** — the platform's tool-approval card only
+  ever returns `allowed-once`; this gate never promotes that one-shot on its own. With
+  `rememberApprovals` on, the card's detail slot offers *Remember this tool and file for this session*;
+  only a call you ticked and allowed becomes a grant. A grant is bound to the session, the canonical
+  working directory, `(tool, path)` and the target's identity (`dev:ino`, or `size:mtime` where the
+  filesystem reports no inode); the gate re-`lstat`s the target before reusing it. Changing the session
+  working directory clears the session's grants; a deleted/recreated file or one turned into a symlink
+  no longer matches and asks again; `apply_patch` is never remembered.
 - **Audit tab** — a right-sidebar tab lists what the gate asked and how each ask ended
   (asked / allowed / rejected / remembered). Each row opens the captured diff, the header says *why* nothing may
   be asking (disabled / approval policy `never` / no call yet), the session's remembered grants can be revoked
@@ -63,8 +76,9 @@ Every surface is rendered from the real components with deterministic fixtures b
 - **Diff detail inside the approval card** — a detail slot renders the change as structured hunks: per-file
   sections with `+a -b`, numbered hunks, old/new line-number gutters, `+` green / `-` red; each file and each
   hunk folds.
-- **Never fails closed** — without an approval channel, an agent, or an interactive approval policy, it steps
-  aside instead of blocking the tool.
+- **Never fails silently** — without an approval channel, an agent, or an interactive approval policy, it
+  steps aside and records a degraded allow; an approval policy that cannot be *read* is different: the
+  write is refused (fail-closed) and never reaches the tool body.
 
 ## Install
 
@@ -103,7 +117,7 @@ to this row's `config` in the profile's `cordis.patch.yml`):
 | `allowPaths` | `[]` | Globs that pass without asking (`docs/**`, `*.md`, …) |
 | `previewChars` | `400` | Character budget for the plain-text fallback preview in the approval text |
 | `detailChars` | `4000` | Character budget for the structured diff in the card's detail slot |
-| `rememberApprovals` | `false` | Stop asking again for the same tool + path once approved in this session |
+| `rememberApprovals` | `false` | Offer the card's explicit **Remember** checkbox; grants bind to session + canonical cwd + tool + path + file identity, never cover `apply_patch` |
 
 All fields are `.volatile()`: edits apply without remounting the plugin.
 
@@ -150,22 +164,45 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 | Preview read | one `ctx.fs` read of the target only after downstream allows; ≤96 KiB, ≤1.5 s, `exec.signal`-bound, any failure falls back to the summary |
 | Preview cache | one in-memory cache shared by every session: ≤512 captured diffs and ≈8 MiB estimated, least-recently-used evicted first; released when the audit row leaves the 200-entry trail, when the session is disposed, or under budget pressure |
 | Truncation consent | a budget-cut preview is labelled in the card title (`preview cut`, plus `N files (K shown)` for patches); the detail slot shows a notice above the scroll frame saying approval still applies the full change and lists every file the approval will write |
-| Remembered grants | keyed by session + tool + path, learned from the committed `approval/asked`/`approval/decided` audit pair, never persisted, never for `apply_patch`, off unless enabled |
+| Remembered grants | only `allowed-once` + an explicit Remember tick on the card + `rememberApprovals`; keyed by session + canonical cwd digest + tool + path + target identity (`dev:ino`, fallback `size:mtime`); re-`lstat` before every hit; cwd change clears; delete/recreate/symlink misses; never `apply_patch`; memory only; binding uses the Host's local filesystem, so a remote execution host or an unreadable target is simply never remembered (asked every time) |
 | Path matching | suffix-aware globs; `*` never crosses `/`, `**/` spans whole directories, `..` never matches |
-| Scope | the Host gates calls; the browser half mounts the read-only audit/diff/config surfaces (no styling drift outside the `wg-` prefix) |
+| Remote surfaces | every `writeGate` Remote method is owner-only: a non-owner Peer (e.g. `share-viewer`) is refused with `write-gate/forbidden`. The wire `sessionId` / `callId` still selects an owner session, because `RemoteInvocation` carries no session identity (see “Trust boundary” below) |
+| Scope | only the configured file writers (`write` / `edit` / `apply_patch`) are gated when the gate is enabled; reads, shell tools and every other writer pass through |
 
 > This is an approval gate, not a sandbox. Tools that write files another way (for example `bash` with a
 > heredoc) are outside it; it makes `write` / `edit` / `apply_patch` visible before they run, nothing more.
+
+### Trust boundary and non-goals
+
+- **Only the listed tools are gated.** `write`, `edit` and `apply_patch` (or whatever `tools` lists) are
+  intercepted before their tool body runs. Everything else is outside this plugin: `bash` / `pwsh` and
+  any shell heredoc, redirect, `sed -i`, package script or `curl | sh`; `git` operations; MCP tools;
+  plugin or subagent code; `tool-document`; and `str_replace_editor` unless it is added to `tools`. The
+  platform's sandbox, permissions and auto-review remain the enforcement boundary for those paths.
+- **It is an approval prompt, not a content filter or sandbox.** The card shows a bounded preview (target
+  reads cap at 96 KiB and 1.5 s; `previewChars` / `detailChars` cap the text; a truncated preview says so
+  and lists every file it will write). Files over the cap, binaries or unreadable targets fall back to
+  the compact summary — approving always applies the full change, and you are responsible for what you
+  approve. `allowPaths` skips the question by design; a glob that matches a sensitive file lets it through.
+- **The audit trail is in-memory and owner-only.** It survives no restart, keeps 200 rows per session and
+  a shared 8 MiB preview cache, and is exported only through the owner's JSON download. Every Remote
+  method refuses a non-owner Peer with `write-gate/forbidden`, on top of the platform's `remoteAccess`
+  policy. **Residual (M12):** `audit(sessionId)` / `status(sessionId)` / `revoke(...)` still accept an
+  owner-supplied `sessionId`, and `detail(callId)` an owner-supplied `callId`; `RemoteInvocation` exposes
+  the calling Peer and its principal but no session identity (one Peer may hold several sessions), so a
+  cross-session read or revoke *within the owner's own sessions* cannot be bound to “the caller's
+  session” yet. Do not expose these methods to a non-owner principal; sharing a trail in the future needs
+  a session-scoped Remote binding first.
 
 ## Develop
 
 ```bash
 pnpm install
-pnpm test        # 239 cases: policy, globs, diff, patch parsing, enrich, ledger, audit export, metadata, Config, slot registration
+pnpm test        # 280 cases: policy, globs, diff, patch parsing, enrich, ledger, grants, audit export, metadata, Config, Remote, slot registration
 pnpm typecheck
 pnpm build       # lib/index.js (host ESM) + lib/client.js (browser bundle)
 pnpm smoke       # host: pass / ask / allowlist / traversal / disabled / headless / non-interactive /
-                 # patch / diff / patch-allowlist / remembered; client: tab, slots and Remote mount
+                 # patch / diff / patch-allowlist / explicit-remember binding; client: tab, slots and Remote mount
 pnpm screenshots # re-render assets/screenshots/{en,zh} from lib/client.js (uses your installed Chrome)
 ```
 

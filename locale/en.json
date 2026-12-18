@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Write gate",
-    "description": "Gates write, edit, apply_patch with an approval card and diff. Off by default: enable it in the Configure page with an ask policy. The right sidebar's Write gate tab shows the trail, grants and a JSON export with diffs. Memory; no network; bash not gated.",
+    "description": "Gates write, edit, apply_patch with an approval card and diff. Off by default: enable it in Configure with an ask policy. The Write gate tab shows the trail, grants and a JSON export with diffs. Memory; no network; bash not gated; grants need a Remember tick.",
     "detail": "docs/DETAIL.md"
   }
 }

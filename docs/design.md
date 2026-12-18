@@ -52,10 +52,12 @@ ctx.on("tools/pre-execute", async (exec, next) => {
 3. **读策略失败 fail-closed**。`approval.overrideOf()` / `config.policy` 读取抛错属于运行时失败,不是结构性
    取舍:闸门返回本地化 `deny`(中英文案),**不调用 `next()`**,工具调用体不会执行;审计记一条 `unavailable`
    并写明原因,status 标 `policy-error`。`approval: never` 仍走第 2 条(让行 + 留痕),因为那是用户显式选择。
-4. **会话内记忆授权(可选,默认关闭)**。平台只提供 `allowed-once`,没有 allow-always;但审批的问答对会被
-   追加进会话日志(`approval/asked` / `approval/decided`),而 `session/event` 会在提交后把它们送出来。
-   插件据此学习「本会话已放行过 (工具, 路径)」,详见 §3.2。默认关闭:它换来的是少点几次,代价是同一路径
-   之后的改动不再显形。
+4. **会话内记忆授权(可选,默认关闭,且必须显式勾选「记住」)**。平台只提供 `allowed-once`,没有
+   allow-always;审批的问答对会被追加进会话日志(`approval/asked` / `approval/decided`),而
+   `session/event` 会在提交后把它们送出来。**`allowed-once` 本身不升级为会话授权**:用户还须在卡片详情
+   槽位勾选「记住这个工具与文件」,且 `rememberApprovals` 开启,插件才记住「本会话 + 该工作目录 + 该
+   工具与路径 + 该文件身份」;命中前重新 `lstat`,cwd 变化清空,删除重建/符号链接/`apply_patch` 不记忆,
+   详见 §3.2。默认关闭:它换来的是少点几次,代价是同一文件之后的改动不再显形。
 5. **先让下游判,再问用户**。`next()` 先跑;如果下游已经 deny/cancel,原样返回,不弹窗。这与 auto-review
    的写法一致,避免覆盖别人的策略。**下游已经在 ask** 时保留它的 `reason` 与文案,只把本插件的预览追加到
    `displayReason`(否则 auto-review"审阅拒绝 → 请用户决定"的理由会被吞掉)。
@@ -113,18 +115,37 @@ const text = await ctx.fs.readText(target, signal)                       // 整�
 
 ```js
 ctx.on('session/event', (session, event) => grants.observe(session, event))
-// 追问前:grants.noteAsk(exec.callId, session, key) —— 在平台追加审计对之前先把 key 挂上去
+// 追问前:grants.noteAsk(exec.callId, session, key) —— key 由 resolveGrantBinding() 算出
 // asked:  event.data = { id, callId, toolName }      → 用 callId 找到我们挂的 key
-// decided:event.data = { id, outcome }               → allowed-once 才落成授权
+// decided:event.data = { id, outcome }               → allowed-once 且用户显式勾选「记住」才落成授权
+// working-directory/change                            → 清空该会话的全部授权与待定勾选
 ```
 
-- **键**:`(session, tool, path)`,只对 `write` / `edit` 生效;`apply_patch` 一次动多个文件,永不记忆。
+- **键**:`(session, tool, path, cwdHash, identity)`,只对 `write` / `edit` 生效;`apply_patch` 一次动多个
+  文件,永不记忆。`cwdHash` 是 `realpath(会话工作目录)` 的 SHA-256 前 16 位;`identity` 是目标文件
+  `lstat` 的 `dev:ino`(文件系统不提供 inode 时退化为 `size:mtime`;尚不存在的新文件绑定到父目录
+  `absent:<parent dev:ino>` 且首次写入落盘后身份变化,下一次会再问一次)。符号链接目标、目录、不可读
+  目标不产生 key。
+- **命中前重新绑定**:每次 `next()` 返回 `allow` 后,才 `workingDirectory.ensure` + `realpath(cwd)` +
+  `lstat(target)` 重新算 key,再查 `allows(session, key)`;因此切换 cwd 后同一相对路径、文件被删除重建、
+  被替换成符号链接都会得到不同 key 而重新询问。`working-directory/change`(以及
+  `workspace-root/change`)事件到达时 `clearGrants` 还会清空该会话的授权与待定「记住」意图。
+- **`allowed-once` 不等于会话授权(M8)**:平台工具审批卡片只有「允许 / 拒绝」,`allowed-once` 是一次性
+  放行;本插件不再把它自动升级。只有用户在卡片详情槽位显式勾选「记住这个工具与文件」——Host 经
+  `writeGate.remember({ callId, remember })` 记下该 `callId` 的明确意图 —— 且当时
+  `rememberApprovals` 仍为开启,`approval/decided` 的 `allowed-once` 才落成授权。未勾选、勾选后取消、
+  设置关闭、目标变更/符号链接、`apply_patch` 或无法绑定的目标都只放行这一次。设置关闭时
+  `describe`/下一次受拦调用会清空该会话已有授权与待定意图,而不是只忽略。
 - **来源是日志而不是自己的调用**:闸门仍然返回 `ask`,由平台负责弹窗;这样不复制 `serviceAsk` 的语义
   (拒绝文案、`APPROVAL_*` 错误码、审计对都由平台写)。
 - **内存态**:`WeakMap<session, Set<key>>`,会话销毁即可回收;按 sessionId 的授权索引与审计记录、预览缓存
   一起在平台 `session/disposed` 时由 `SessionLedger.forgetSession` 显式清理。重启/重载后重新询问
   (不落盘,失败方向安全)。
-- **默认关闭**:平台刻意只给一次性授权,这里放宽必须由用户显式打开。
+- **残余**:`dev:ino` 理论上可能被文件系统复用(极端情况下删除重建拿到同一 inode);新文件首次写入后
+  身份从 `absent:` 变成 `file:` 会多问一次;检查 key 到工具体真正落盘之间仍有 TOCTOU 窗口(与平台
+  pre-execute 自身一致);`remember` 与「允许」点击的竞态由 `recent` 短暂保留已 `allowed-once` 的
+  callId 兜底,但只在显式勾选时生效。绑定读取 Host 本机 `realpath`/`lstat`;若会话运行在非本机执行
+  host、或 cwd/目标对 Host 不可见,则不产生 key —— 该调用不可记忆、每次都询问(安全降级)。
 
 ## 4. 浏览器半区(0.5.0)
 
@@ -152,6 +173,13 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
    **授权撤销** `writeGate.revoke` —— 列出并逐条撤销本会话的 `(tool, path)`,撤销同时清掉闸门的检查视图。)
    状态诊断在 0.10.0 增加 `degraded` / `degradedReason`:结构性缺失显示红色降级条「本会话无法请求审批;
    写入会直接落盘」,读策略失败显示「在恢复前写入会被拒绝」;两者都不再借用「还没有受拦调用」的 idle 文案。
+   0.10.2 起详情组件在 `remember.available` 时渲染显式「记住这个工具与文件」勾选框(24px 命中区、
+   11px 提示、`aria-describedby` 指向说明),经 `writeGate.remember({ callId, remember })` 把用户意图
+   写回 Host;`writeGate.detail` 返回 `remember: { available, requested }`。这弥补了平台工具审批卡片
+   没有「记住」按钮的事实 —— Allow 永远只返回 `allowed-once`(M8)。`writeGate` 全部方法经
+   `principalOf(ctx.invocation)` 校验为 owner-only:非 owner principal 一律 `write-gate/forbidden`
+   (M12);但 `RemoteInvocation` 只带 Peer/principal、不带会话身份,故 `sessionId`/`callId` 仍是 owner
+   传入的线值,跨会话读取在同一 owner 的多个会话间无法进一步绑定,作为残余记录在 README 与 CHANGELOG。
 
 核对过、也写进取舍的三点:
 
@@ -179,7 +207,8 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 - **客户端拿不到历史审计**:`approval/asked` / `approval/decided` 是 log-only 会话事件,所以审计必须由
   Host 记录、经 Remote 读出,不能纯客户端实现。
 
-浏览器半区不读文件、不写文件、不做决策;它可以整体缺失(`noRemote` / 无侧栏 / 无审批卡片),Host 闸门不受影响。
+浏览器半区不读文件、不写文件、不做决策(记住勾选只是把用户显式意图经 Remote 交给 Host);它可以整体
+缺失(`noRemote` / 无侧栏 / 无审批卡片),Host 闸门不受影响。
 
 ## 5. 边界与风险
 
@@ -195,7 +224,8 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 | 预览把库外文件内容带进审批条 | 只读工具自己要写的那个路径,且以会话工作目录为基准 | 读取失败/越界即回退;插件不遍历目录 |
 | `apply_patch` 多文件 | 逐路径白名单已支持;预览仍是补丁文本 | 未命中白名单即整体审批,并在首行列出涉及文件 |
 | 大文件 / 二进制 | 不做 diff | 摘要预览(行数/字节 + 前几行) |
-| 记忆授权后同路径静默通过 | `rememberApprovals` 打开时,同一 (工具, 路径) 不再询问 | 默认关闭;只记 `write`/`edit`;换会话或重启即失效 |
+| 记忆授权后同路径静默通过 | 只有 `allowed-once` + 用户在卡片显式勾选「记住」+ `rememberApprovals` 开启才形成授权;键绑定会话 + `realpath(cwd)` 摘要 + 工具 + 路径 + 目标身份(`dev:ino`,退化 `size:mtime`) | 默认关闭;命中前重新 `lstat`;cwd 变化清空;删除重建/符号链接不命中;只记 `write`/`edit`,永不记 `apply_patch`;换会话或重启即失效;残余:inode 复用理论风险、新文件首次写入后会再问一次、检查到落盘的 TOCTOU |
+| Remote 跨会话读取(owner 多会话) | 所有 `writeGate` 方法拒绝非 owner principal;但 `sessionId`/`callId` 由 owner 传入,`RemoteInvocation` 无会话身份 | 仅 owner 可达;不向非 owner 开放;若未来共享审计需平台会话级 Remote 绑定(M12 残余) |
 
 ## 6. 路线图
 
@@ -209,9 +239,10 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 
 ## 7. 验证现状
 
-- `pnpm test`:221 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、审计导出、
-  展示元数据契约、Config、监听器组合)
+- `pnpm test`:280 个用例(策略、glob、diff 引擎、补丁解析、enrich 的读写回退与超时、ledger/授权
+  绑定与显式记住、Remote 调用方绑定、审计导出、展示元数据契约、Config、监听器组合、无障碍 DOM)
 - `pnpm typecheck` / `pnpm build`(host 53.0 KB + client 70.3 KB)/ `pnpm smoke`(加载产物、桩上下文跑通
-  pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单/缩进补丁头)
+  pass/ask/allowlist/穿透路径/disabled/headless/非交互策略/补丁预览/diff/补丁白名单/缩进补丁头/
+  显式记住后命中、仅放行一次仍询问、重建/cwd 变化后重新询问)
 - **未做**:真机开启后的完整审批走查(需要安装并打开开关)、与 auto-review 同时启用时的顺序验证
   (`danger-full-access` 预设下 auto-review 直接 `next()`,只有切到 `auto` 预设才会真正叠在一起)。

@@ -18,6 +18,8 @@ import { enrichPreview } from './host/enrich'
 import type { PreviewReader } from './host/enrich'
 import { SessionLedger, grantKey } from './host/ledger'
 import type { AuditEvent, CallMeta } from './host/ledger'
+import { resolveGrantBinding } from './host/grant-binding'
+import type { WorkingDirectorySeam } from './host/grant-binding'
 import { WriteGateService } from './host/remote'
 import type { StatusSource } from './host/remote'
 import type { GatePlan, PreviewDetail } from './shared'
@@ -73,11 +75,6 @@ interface FsSeam {
   resolve(path: string, options?: { readonly cwd?: string; readonly signal?: AbortSignal }): Promise<unknown>
   stat(target: unknown, signal?: AbortSignal): Promise<{ readonly type: string; readonly size?: number } | undefined>
   readText(target: unknown, signal?: AbortSignal): Promise<string>
-}
-
-/** The slice of `ctx.workingDirectory` this plugin reads. */
-interface WorkingDirectorySeam {
-  ensure(agent: unknown, signal?: AbortSignal): Promise<string>
 }
 
 /** Files above this size are not diffed; the cheap preview stands. */
@@ -356,6 +353,10 @@ export function gateStatus(ctx: Context, ledger: SessionLedger, config: GateConf
       const seam = approvalSeam(ctx)
       const session = ledger.sessionOf(sessionId)
       const fallback = seam?.config?.policy ?? 'ask'
+      // Turning the opt-in off must not leave stale grants on screen (or revivable by
+      // turning it back on): clear them and any pending remember intent as soon as the
+      // settings surface (or a gated call) observes the off state.
+      if (!policy.rememberApprovals) ledger.clearGrants(sessionId)
       const base = {
         enabled: policy.enabled,
         tools: [...policy.tools],
@@ -389,6 +390,12 @@ export function gateStatus(ctx: Context, ledger: SessionLedger, config: GateConf
       const removed = ledger.revoke(sessionId, tool, path)
       return { removed, grants: ledger.grantsOf(sessionId) }
     },
+    rememberState(callId) {
+      return resolvePolicy(config).rememberApprovals ? ledger.rememberState(callId) : { available: false, requested: false }
+    },
+    remember(callId, remember) {
+      return resolvePolicy(config).rememberApprovals ? ledger.setRemember(callId, remember) : { available: false, requested: false }
+    },
   }
 }
 
@@ -397,7 +404,13 @@ export function gateStatus(ctx: Context, ledger: SessionLedger, config: GateConf
  * @param ctx - plugin context.
  * @param config - resolved settings from `Config`.
  */
-export function installGate(ctx: Context, config: GateConfig, ledger: SessionLedger = new SessionLedger()): SessionLedger {
+export function installGate(
+  ctx: Context,
+  config: GateConfig,
+  // The live `rememberApprovals` gate is read at decision time, so turning the opt-in off
+  // prevents a pending call from being promoted to a grant even if its box was ticked.
+  ledger: SessionLedger = new SessionLedger({ rememberEnabled: () => resolvePolicy(config).rememberApprovals }),
+): SessionLedger {
   const on = (ctx as unknown as { on: On }).on
   // Session memory is rebuilt from the audit feed, so a reload starts from a clean slate.
   const onEvent = (ctx as unknown as { on: EventOn }).on
@@ -424,11 +437,15 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
     })
     if (plan === null) return next()
     const session = sessionOf(exec.agent)
+    const directory = service<WorkingDirectorySeam>(ctx, 'workingDirectory')
+    // A grant is only usable while the opt-in setting is on; turning it off clears the
+    // session's grants and pending remember intent instead of silently ignoring them.
+    if (session !== undefined && !policy.rememberApprovals) ledger.clearGrants(session)
     const meta: CallMeta = {
       tool: exec.name,
       ...(plan.path === undefined ? {} : { path: plan.path }),
       ...(plan.files === undefined ? {} : { files: plan.files }),
-      key: policy.rememberApprovals ? grantKey(exec.name, plan.path) : null,
+      key: null,
     }
     // Runtime failure: fail closed. The tool body (`next`) is never reached, and the refusal
     // is localized in the approval strip instead of silently writing the file.
@@ -451,20 +468,35 @@ export function installGate(ctx: Context, config: GateConfig, ledger: SessionLed
       // Another listener already raised the question; still capture the diff and the audit
       // entry for it, otherwise the detail slot, the audit tab and `rememberApprovals` all
       // go blind exactly in the composed case.
+      const binding = policy.rememberApprovals
+        ? await resolveGrantBinding(directory, exec.agent, plan.path, exec.signal)
+        : undefined
+      const key = binding === undefined ? null : grantKey(exec.name, plan.path, binding)
       const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
-      ledger.noteAsk(callIdOf(exec), session, meta)
+      ledger.noteAsk(callIdOf(exec), session, { ...meta, key })
       ledger.noteDetail(callIdOf(exec), detail, session)
       return mergeAsk(downstream, summarize(plan, detail))
     }
     if (downstream.kind !== 'allow') return downstream
-    if (meta.key !== null && session !== undefined && ledger.allows(session, meta.key)) {
+    // Only now (the call would otherwise be allowed) resolve the target and bind any
+    // grant key. Re-reading cwd and lstat-ing the target HERE means a grant only hits
+    // while the target is still the same file in the same directory: a deleted/recreated
+    // file or one turned into a symlink yields a different key and asks again.
+    const binding = policy.rememberApprovals && session !== undefined
+      ? await resolveGrantBinding(directory, exec.agent, plan.path, exec.signal)
+      : undefined
+    const key = binding === undefined ? null : grantKey(exec.name, plan.path, binding)
+    if (key !== null && session !== undefined && ledger.allows(session, key)) {
       ledger.noteRemembered(session, meta)
       return downstream
     }
     // Only now spend an I/O round-trip: a denied call never reads the target file.
     const detail = await describe(ctx, exec, plan, previewBudget(policy), detailBudget(policy))
+    // The remember toggle is offered only for write/edit calls with a bound target; an
+    // `apply_patch` (several files) or an unreadable/symlinked target is never remembered.
+    const askMeta: CallMeta = { ...meta, key }
     // Park the key before the platform appends the audit pair that will confirm or drop it.
-    if (session !== undefined) ledger.noteAsk(callIdOf(exec), session, meta)
+    if (session !== undefined) ledger.noteAsk(callIdOf(exec), session, askMeta)
     ledger.noteDetail(callIdOf(exec), detail, session)
     // Always one line: the platform renders this title at 15px without honoring newlines.
     const title = summarize(plan, detail)

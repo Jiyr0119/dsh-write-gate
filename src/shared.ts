@@ -192,7 +192,38 @@ export interface DetailRequest {
 }
 
 /** Result of the `writeGate.detail` Remote method; empty when nothing was captured. */
-export interface DetailPayload extends PreviewDetail {}
+export interface DetailPayload extends PreviewDetail {
+  /**
+   * Whether this call's approval can be remembered for the session, and whether the user
+   * has explicitly opted in on the card. Absent on older Hosts, which means "not offered".
+   */
+  readonly remember?: RememberState
+}
+
+/**
+ * The explicit “Remember this tool and file for this session” opt-in shown on the card.
+ *
+ * The platform's tool-approval card only ever grants `allowed-once`; this gate never promotes
+ * that one-shot into a session grant on its own. A grant is created only when the user ticks
+ * this explicit option and `rememberApprovals` is enabled.
+ */
+export interface RememberState {
+  /** True while the call is pending and this call has a rememberable target + config on. */
+  readonly available: boolean
+  /** True when the user explicitly checked the remember option for this call. */
+  readonly requested: boolean
+}
+
+/** Request of the `writeGate.remember` Remote method. */
+export interface RememberRequest {
+  /** Pending (or just allowed) tool call whose remember opt-in is being set. */
+  readonly callId: string
+  /** Whether the user checked the remember option. */
+  readonly remember: boolean
+}
+
+/** Result of the `writeGate.remember` Remote method. */
+export interface RememberPayload extends RememberState {}
 
 /** Resolved gate policy. */
 export interface GatePolicy {

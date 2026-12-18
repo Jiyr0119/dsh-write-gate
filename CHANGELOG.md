@@ -1,5 +1,78 @@
 # Changelog
 
+## [0.10.2] - 2026-12-18
+
+### 安全加固 Security
+
+- **M8 会话授权语义收紧**:平台工具审批卡片只会返回 `allowed-once`(没有「记住」按钮,也没有
+  allow-always),此前打开 `rememberApprovals` 后本插件会把一次「允许」静默升级为本会话内同一
+  「工具 + 路径」的永久授权,且键不含工作目录与文件身份。现在:
+  - **只有显式勾选「记住」才会形成授权**。`rememberApprovals` 开启时,审批卡片详情槽位显示
+    「本会话内记住这个工具与文件」复选框(24px 命中区、11px 说明、`aria-describedby`),勾选经新
+    Remote `writeGate.remember({ callId, remember })` 写回 Host;只有 `allowed-once` **且**该次
+    调用被显式勾选**且**设置仍开启时,`approval/decided` 才落成授权。只点「允许」始终只放行一次,
+    下一次同路径写入仍会询问。`apply_patch`、符号链接/目录/不可绑定目标与未知 `callId` 不提供
+    「记住」。与 Allow 点击竞态的勾选由最多 64 条的 `recent` 集合兜底,且只在显式勾选时生效。
+  - **授权键绑定 cwd 摘要与目标文件身份**:新增 `src/host/grant-binding.ts`,
+    键为 `tool\0path\0cwdHash\0identity`。`cwdHash` 是 `realpath(会话 cwd)` 的 SHA-256 前 16 位;
+    `identity` 是 `lstat` 的 `dev:ino`(文件系统不提供 inode 时退化为 `size:mtime`),未存在的新文件
+    绑定父目录 `absent:<dev:ino>`。符号链接目标永不记忆。
+  - **命中前重新 `lstat`**:每次下游放行后才重新解析 cwd 并 `lstat` 目标、重算 key,再查授权;
+    因此同路径换 cwd、删除重建、变成符号链接都会得到不同 key 而重新询问。会话事件
+    `working-directory/change` / `workspace-root/change` 会清空该会话全部授权与待定「记住」意图。
+  - **关闭设置即清空**:`rememberApprovals` 关闭时,状态查询与下一次受拦调用会清空已有授权与待定
+    意图,不再只是「忽略但仍列出」;已被 `revoke` 的工具+路径会一次删除该路径下的全部绑定,授权
+    列表按工具+路径去重显示。
+  - **残余**(如实记录):`dev:ino` 理论上可能被文件系统复用;新文件首次写入后身份由 `absent:`
+    变为 `file:` 会多问一次;key 检查到工具体落盘之间仍是平台 pre-execute 固有的 TOCTOU 窗口。
+- **M12 Remote 调用方绑定**:`writeGate` 的 `audit` / `detail` / `status` / `revoke` / `remember`
+  全部经 `principalOf(this.ctx.invocation)` 校验,非 owner Peer(如 `share-viewer`)一律返回
+  `write-gate/forbidden` 且无副作用;格式异常的 invocation 也 fail-closed。`RemoteInvocation` 仅
+  携带 Peer 与 principal、没有会话身份(一个 Peer 可持有多个会话),因此 `sessionId` / `callId`
+  仍是 owner 传入的线值 —— **无法**真正绑定「请求方会话」;同一 owner 的多个会话之间跨会话读取
+  仍属残余,已写入 README「信任边界」与 `docs/design.md` §4/§5,不向非 owner 开放。
+- **授权相关文案与文档同步**:配置页 `rememberApprovals` 标签/说明、卡片「记住」与失败提示(中英
+  双语)、`locale/*.json` 描述、README / README.zh 安全模型(明确只覆盖 `write`/`edit`/
+  `apply_patch`;`bash`/`pwsh`/heredoc/重定向/其它写入工具与 MCP/插件代码不在范围内;不是沙箱或
+  内容过滤器;预览有界、截断告知与 `allowPaths` 的边界)、`docs/design.md` §3.2/§4/§5 全部更新。
+
+### 无障碍 AA
+
+- **对比度**:移除本插件样式表内全部 `label-tertiary` 文本(浅色 `#81858c` 仅 3.7:1;现为
+  0 处),diff 行号/符号/chevron/`+a −b` 统计全部改用 `label-secondary`(浅色 `#61666b`:白底
+  5.80:1、diff 加行底 5.10:1、删行底 4.85:1、告警底 5.37:1,均 ≥4.5:1)。
+- **状态色不再当正文**:浅色 `state-success-primary`(#22c55e,2.28:1)、`state-warn-primary`
+  (#f59e0b,2.15:1)与 `state-error-primary`(#ec1313,4.498:1)都不达 11–12px 正文 AA。状态标题、
+  审计结果文字、`+a −b` 与错误文案全部回 `label-primary`;语义改由 6px 状态点、降级条边框、
+  错误左侧红线和文字本身承载。错误文案去掉红字、保留红色左边线 + `role="alert"`。
+- **焦点/勾选 token**:`brand-primary`(实际解析为墨色)全部换成 `state-business-primary`。
+- **行展开 Escape 收起**:审计行 `<li>` 上的 `onKeyDown`(抽成可测的 `collapseRowOnEscape`)在展开
+  状态下按 Escape 会收起 diff、把焦点还给行按钮并阻止平台全局 Escape;未展开或其它按键不处理。
+- **空态/加载 live**:抽出 `EmptyState` 加 `role="status" aria-live="polite"`;`ApprovalDetail`
+  加载态 `role="status"`、失败态 `role="alert"`、无缓存态 `role="status"`。
+- `.wg-chev` 9px → 12px;卡片新「记住」区 24px 最小命中高度;`prefers-reduced-motion` 已覆盖
+  勾选框过渡。
+
+### 测试与产物 Tests
+
+- 新增 `test/grant-binding.test.ts`(9 例,真实临时文件系统:`realpath` cwd 摘要、`dev:ino`、
+  删除重建、变符号链接、目录/缺失/新文件 `absent:` 绑定)与 `test/remote.test.ts`(6 例:
+  owner 放行、非 owner 五个方法全部 `write-gate/forbidden` 且无副作用、畸形 invocation
+  fail-closed、`remember` 显式勾选/关闭/坏入参)。
+- 更新并扩充 `ledger` / `listener` / `status` / `ui` / `panel` / `approval-detail` 用例:仅
+  `allowed-once` 不形成授权、显式勾选后才命中、同路径换 cwd 重新询问、删除重建/符号链接重新
+  询问、新文件首次后多问一次、`working-directory/change` 清空、拒绝/取消不授权、撤销跨绑定、
+  关闭设置清空、`apply_patch` 永不记忆;默认对比度 ≥4.5:1、状态色不作正文、Escape 收起、空态
+  live、记住勾选框 DOM、加载 live。测试总数 **239 → 280**(只增不减,全部通过)。
+- 更新 host/client 冒烟:显式勾选才记忆、仅 Allow 仍询问、重建后重新询问、cwd 变化清空授权;
+  client 断言 `remember` Remote 描述符存在与编解码、`detail.remember` 传输。
+
+### 文档 Docs
+
+- **README：加入真实运行面板截图** — 中英文 README 新增「真实运行面板 / Live panel」小节,引用 DSH
+  0.3.0-rc.3 隔离 profile 实拍(1280×800 深色、中文界面、v0.10.2),旧组件渲染图改标为历史截图;
+  `screenshots.json` 与 `tools/screenshot/README.md` 同步登记。
+
 ## [0.10.1] - 2026-12-17
 
 ### 修复 Fixed — web 启动崩溃(P0)
