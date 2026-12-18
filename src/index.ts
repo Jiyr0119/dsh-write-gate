@@ -480,8 +480,10 @@ export function installGate(
     if (downstream.kind !== 'allow') return downstream
     // Only now (the call would otherwise be allowed) resolve the target and bind any
     // grant key. Re-reading cwd and lstat-ing the target HERE means a grant only hits
-    // while the target is still the same file in the same directory: a deleted/recreated
-    // file or one turned into a symlink yields a different key and asks again.
+    // while the target is still the same file in the same directory: the stat fingerprint
+    // (dev, ino, size, mtimeNs, ctimeNs) is recomputed before every hit, so a deleted or
+    // recreated file (even one that reuses the inode), a modified file, or a symlink yields
+    // a different key and asks again.
     const binding = policy.rememberApprovals && session !== undefined
       ? await resolveGrantBinding(directory, exec.agent, plan.path, exec.signal)
       : undefined

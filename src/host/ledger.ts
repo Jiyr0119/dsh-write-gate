@@ -79,7 +79,7 @@ interface RecentAsk {
 export interface GrantBinding {
   /** Short digest of the session's canonical working directory. */
   readonly cwdHash: string
-  /** Target identity: `file:<dev>:<ino>` (or size/mtime fallback), or `absent:<parent>` for a new file. */
+  /** Target identity: `file:<stat fingerprint>` (dev, ino, size, mtimeNs, ctimeNs), or `absent:<parent stat fingerprint>` for a new file. */
   readonly identity: string
 }
 
@@ -653,10 +653,11 @@ const REMEMBERED_TOOLS = new Set(['write', 'edit'])
  * Grant key for one call, or `null` when this call cannot be remembered.
  *
  * The key binds the tool and the path exactly as the tool supplied it to the session's
- * canonical cwd digest and the target's identity: moving the working directory, deleting
- * and recreating the target, or turning it into a symlink all produce a different key, so
- * a stale grant can never be reused for another file. `apply_patch` (several files) and
- * calls without a target are never rememberable.
+ * canonical cwd digest and the target's stat fingerprint (`dev`, `ino`, `size`, `mtimeNs`,
+ * `ctimeNs`): moving the working directory, deleting and recreating the target (even when
+ * the filesystem reuses the inode), changing its size or timestamps, or turning it into a
+ * symlink all produce a different key, so a stale grant can never be reused for another
+ * file. `apply_patch` (several files) and calls without a target are never rememberable.
  * @param tool - tool name.
  * @param path - target path, when the tool has exactly one.
  * @param binding - cwd digest + target identity from {@link resolveGrantBinding}.

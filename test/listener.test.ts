@@ -2,7 +2,7 @@
  * The Host adapter: policy gating, decision shaping, and composition with whatever the rest
  * of the `tools/pre-execute` waterfall returns.
  */
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, lstatSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -408,15 +408,52 @@ describe('installGate / remembered approvals', () => {
 
   it('asks again after the target file is deleted and recreated at the same path', async () => {
     const { gate, dir } = remembered()
+    const file = join(dir, 'a.ts')
+    utimesSync(file, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
     expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
     gate.ledger.setRemember('c1', true)
     settle(gate, 'allowed-once')
     expect((await gate(callFor('c2'), allow)).kind).toBe('allow')
 
-    unlinkSync(join(dir, 'a.ts'))
-    writeFileSync(join(dir, 'a.ts'), 'new identity\n')
-    // Same path, same cwd, different inode: the stale grant must not match.
+    // Deterministic on every filesystem: recreate with a different size and an explicit
+    // mtime. The stat fingerprint changes even when ext4 hands back the same inode, so the
+    // stale grant must not match.
+    unlinkSync(file)
+    writeFileSync(file, 'a completely different replacement\n')
+    utimesSync(file, new Date(1_700_100_000_000), new Date(1_700_100_000_000))
     expect((await gate(callFor('c3'), allow)).kind).toBe('ask')
+  })
+
+  it('asks again when the same inode changes size or mtime at the same path', async () => {
+    const { gate, dir } = remembered()
+    const file = join(dir, 'a.ts')
+    expect((await gate(callFor('c1'), allow)).kind).toBe('ask')
+    gate.ledger.setRemember('c1', true)
+    settle(gate, 'allowed-once')
+    expect((await gate(callFor('c2'), allow)).kind).toBe('allow')
+
+    // In-place append: the inode is untouched, but size, mtime and ctime change.
+    const beforeSize = lstatSync(file, { bigint: true })
+    appendFileSync(file, 'more\n')
+    const afterSize = lstatSync(file, { bigint: true })
+    expect(afterSize.dev).toBe(beforeSize.dev)
+    expect(afterSize.ino).toBe(beforeSize.ino)
+    expect(afterSize.size).not.toBe(beforeSize.size)
+    expect((await gate(callFor('c3'), allow)).kind).toBe('ask')
+
+    // Re-remember the appended state, then move only the mtime with explicit utimes: the
+    // dev, ino and size all stay the same, yet the fingerprint differs, so the grant misses.
+    gate.ledger.setRemember('c3', true)
+    settle(gate, 'allowed-once', 'c3', 'r2')
+    expect((await gate(callFor('c4'), allow)).kind).toBe('allow')
+    const beforeMtime = lstatSync(file, { bigint: true })
+    utimesSync(file, new Date(1_700_000_000_000), new Date(1_700_000_000_000))
+    const afterMtime = lstatSync(file, { bigint: true })
+    expect(afterMtime.dev).toBe(beforeMtime.dev)
+    expect(afterMtime.ino).toBe(beforeMtime.ino)
+    expect(afterMtime.size).toBe(beforeMtime.size)
+    expect(afterMtime.mtimeNs).not.toBe(beforeMtime.mtimeNs)
+    expect((await gate(callFor('c5'), allow)).kind).toBe('ask')
   })
 
   it('asks again when the target is replaced by a symlink', async () => {

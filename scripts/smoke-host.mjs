@@ -5,7 +5,7 @@
  * `tools/pre-execute` listener through the cases that matter: passthrough, ask, allowlist,
  * disabled, headless, a non-interactive approval policy, and an `apply_patch` preview.
  */
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -208,6 +208,7 @@ if (refusedRow?.outcome !== 'unavailable') throw new Error('a fail-closed refusa
 const rememberDir = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-wg-smoke-')))
 try {
   writeFileSync(join(rememberDir, 'remember.ts'), 'old\n')
+  utimesSync(join(rememberDir, 'remember.ts'), new Date(1_700_000_000_000), new Date(1_700_000_000_000))
   const rememberGate = mount({ enabled: true, rememberApprovals: true }, 'ask', {
     workingDirectory: { ensure: async () => rememberDir },
   })
@@ -228,9 +229,12 @@ try {
   settle('smoke-2', 'smoke-r2')
   const remembered = await rememberGate({ ...rememberedCall, callId: 'smoke-3' }, next)
   if (remembered.kind !== 'allow') throw new Error('a remembered tool+file must not ask again in the same session')
-  // Deleting and recreating the target changes its identity: the stale grant must not hit.
+  // Deleting and recreating the target changes its stat fingerprint (different size and
+  // explicit mtime, so this holds even when ext4 reuses the inode): the stale grant must
+  // not hit.
   rmSync(join(rememberDir, 'remember.ts'))
-  writeFileSync(join(rememberDir, 'remember.ts'), 'recreated\n')
+  writeFileSync(join(rememberDir, 'remember.ts'), 'recreated with a different size\n')
+  utimesSync(join(rememberDir, 'remember.ts'), new Date(1_700_100_000_000), new Date(1_700_100_000_000))
   const recreated = await rememberGate({ ...rememberedCall, callId: 'smoke-4' }, next)
   if (recreated.kind !== 'ask') throw new Error('a recreated file must be asked about again')
   // A session working-directory change clears the session's grants.
@@ -241,5 +245,5 @@ try {
 }
 
 console.log(
-  `ok: ${manifest.name} gates writers, passes allowlisted paths, diffs readable targets, remembers only explicitly ticked approvals bound to cwd + file identity, and stands aside when it cannot prompt`,
+  `ok: ${manifest.name} gates writers, passes allowlisted paths, diffs readable targets, remembers only explicitly ticked approvals bound to cwd + the target's stat fingerprint, and stands aside when it cannot prompt`,
 )

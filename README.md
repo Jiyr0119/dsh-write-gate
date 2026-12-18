@@ -64,10 +64,13 @@ Historical screenshots rendered from the real components with deterministic fixt
   ever returns `allowed-once`; this gate never promotes that one-shot on its own. With
   `rememberApprovals` on, the card's detail slot offers *Remember this tool and file for this session*;
   only a call you ticked and allowed becomes a grant. A grant is bound to the session, the canonical
-  working directory, `(tool, path)` and the target's identity (`dev:ino`, or `size:mtime` where the
-  filesystem reports no inode); the gate re-`lstat`s the target before reusing it. Changing the session
-  working directory clears the session's grants; a deleted/recreated file or one turned into a symlink
-  no longer matches and asks again; `apply_patch` is never remembered.
+  working directory, `(tool, path)` and the target's stat fingerprint (`dev`, `ino`, `size`, `mtimeNs`,
+  `ctimeNs`); before every reuse the gate runs a fresh `lstat`, and any changed field is a different
+  file that asks again. Changing the session working directory clears the session's grants; a
+  deleted/recreated file — even one that reuses the same inode, as ext4 does — or one turned into a
+  symlink no longer matches and asks again. Because size and timestamps are part of the fingerprint,
+  any change to the file since it was remembered (including a just-allowed write) also asks again;
+  `apply_patch` is never remembered.
 - **Audit tab** — a right-sidebar tab lists what the gate asked and how each ask ended
   (asked / allowed / rejected / remembered). Each row opens the captured diff, the header says *why* nothing may
   be asking (disabled / approval policy `never` / no call yet), the session's remembered grants can be revoked
@@ -117,7 +120,7 @@ to this row's `config` in the profile's `cordis.patch.yml`):
 | `allowPaths` | `[]` | Globs that pass without asking (`docs/**`, `*.md`, …) |
 | `previewChars` | `400` | Character budget for the plain-text fallback preview in the approval text |
 | `detailChars` | `4000` | Character budget for the structured diff in the card's detail slot |
-| `rememberApprovals` | `false` | Offer the card's explicit **Remember** checkbox; grants bind to session + canonical cwd + tool + path + file identity, never cover `apply_patch` |
+| `rememberApprovals` | `false` | Offer the card's explicit **Remember** checkbox; grants bind to session + canonical cwd + tool + path + target stat fingerprint, never cover `apply_patch` |
 
 All fields are `.volatile()`: edits apply without remounting the plugin.
 
@@ -164,7 +167,7 @@ Three pure modules carry the interesting logic: `host/gate.ts` (tool filter, glo
 | Preview read | one `ctx.fs` read of the target only after downstream allows; ≤96 KiB, ≤1.5 s, `exec.signal`-bound, any failure falls back to the summary |
 | Preview cache | one in-memory cache shared by every session: ≤512 captured diffs and ≈8 MiB estimated, least-recently-used evicted first; released when the audit row leaves the 200-entry trail, when the session is disposed, or under budget pressure |
 | Truncation consent | a budget-cut preview is labelled in the card title (`preview cut`, plus `N files (K shown)` for patches); the detail slot shows a notice above the scroll frame saying approval still applies the full change and lists every file the approval will write |
-| Remembered grants | only `allowed-once` + an explicit Remember tick on the card + `rememberApprovals`; keyed by session + canonical cwd digest + tool + path + target identity (`dev:ino`, fallback `size:mtime`); re-`lstat` before every hit; cwd change clears; delete/recreate/symlink misses; never `apply_patch`; memory only; binding uses the Host's local filesystem, so a remote execution host or an unreadable target is simply never remembered (asked every time) |
+| Remembered grants | only `allowed-once` + an explicit Remember tick on the card + `rememberApprovals`; keyed by session + canonical cwd digest + tool + path + target stat fingerprint (`dev`, `ino`, `size`, `mtimeNs`, `ctimeNs`); fresh `lstat` before every hit, and any fingerprint change asks again — including a deleted/recreated file that reuses the inode, a modified file, or a just-allowed write; cwd change clears; symlink never matches; never `apply_patch`; memory only; binding uses the Host's local filesystem, so a remote execution host or an unreadable target is simply never remembered (asked every time) |
 | Path matching | suffix-aware globs; `*` never crosses `/`, `**/` spans whole directories, `..` never matches |
 | Remote surfaces | every `writeGate` Remote method is owner-only: a non-owner Peer (e.g. `share-viewer`) is refused with `write-gate/forbidden`. The wire `sessionId` / `callId` still selects an owner session, because `RemoteInvocation` carries no session identity (see “Trust boundary” below) |
 | Scope | only the configured file writers (`write` / `edit` / `apply_patch`) are gated when the gate is enabled; reads, shell tools and every other writer pass through |

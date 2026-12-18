@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.10.3] - 2026-12-18
+
+### 修复 Fixed — ext4 上「删除重建」仍命中旧授权(CI 2 例失败)
+
+- **根因**:0.10.2 的文件身份只取 `lstat` 的 `dev:ino`。Linux ext4 在 `unlink` 后新建文件会复用
+  inode 号,删除后重建的目标因此得到与旧授权相同的 `dev:ino`,授权仍被命中、闸门不再询问。CI 的
+  `test/grant-binding.test.ts:66` 与 `test/listener.test.ts:419` 两例即因此失败(macOS 本地不复用
+  inode,所以本地为绿)。
+- **改法**:`src/host/grant-binding.ts` 将文件身份改为 stat 指纹,包含 `dev`、`ino`、`size`、
+  `mtimeNs`、`ctimeNs` 五个字段(时间戳取文件系统实际记录的纳秒精度);`identity` 形如
+  `file:dev=…:ino=…:size=…:mtimeNs=…:ctimeNs=…`。每次下游放行后、命中授权前都重新解析 cwd 并
+  `lstat` 目标、重算 key,任一字段变化都得到不同 key、重新询问;因此删除重建(即使复用 inode)、
+  原地修改、变符号链接都会失效。未存在的新文件改绑父目录的 stat 指纹(`absent:dev=…`)。
+- **取舍**:没有改用「内容摘要 + 路径」。内容摘要需要在每次命中前读完整个目标文件,而本插件对目标
+  的 I/O 有界(预览最多读 96 KiB、1.5 s);stat 指纹只多一次 `lstat`,对所有文件大小都是常数开销。
+  代价是 `size`/`mtimeNs`/`ctimeNs` 也进入键:记住之后目标发生任何变化(包括刚获批的那次写入本身)
+  下一次都会重新询问;授权只在目标自批准后未被改动时命中。残余:在时间戳粒度很粗的文件系统上,
+  同一 inode 内、同大小、同时间戳刻度的不同内容重建理论上仍可能得到相同指纹;检查 key 到工具体
+  真正落盘之间的 TOCTOU 窗口不变。
+- **测试**:`test/grant-binding.test.ts` 与 `test/listener.test.ts` 的删除重建场景改用改变 size 与
+  显式 `utimes` 构造,不再依赖文件系统是否分配新 inode;新增 `test/grant-fingerprint.test.ts`
+  用 mock 的 `lstat` 验证同 `dev:ino` 下 `size` / `mtimeNs` / `ctimeNs` 任一变化(以及 `dev`/`ino`
+  变化)都会重新询问;新增同 inode 原地追加、仅改 mtime 的端到端用例。host 冒烟同步显式 `utimes`。
+  测试总数 **280 → 288**。
+- **文档与文案**:README / README.zh 的「记住授权」说明、安全表与 `docs/design.md` §3.2/§4/§5、
+  `ROADMAP.md` 同步为 stat 指纹与「任一变化重新询问」;审批卡片「记住」提示(中英)同步说明
+  「文件未变化时才命中、任何变化(含刚获批写入)都重新询问」;版本升至 **0.10.3**。
+
 ## [0.10.2] - 2026-12-18
 
 ### 安全加固 Security

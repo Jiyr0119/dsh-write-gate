@@ -56,8 +56,10 @@ ctx.on("tools/pre-execute", async (exec, next) => {
    allow-always;审批的问答对会被追加进会话日志(`approval/asked` / `approval/decided`),而
    `session/event` 会在提交后把它们送出来。**`allowed-once` 本身不升级为会话授权**:用户还须在卡片详情
    槽位勾选「记住这个工具与文件」,且 `rememberApprovals` 开启,插件才记住「本会话 + 该工作目录 + 该
-   工具与路径 + 该文件身份」;命中前重新 `lstat`,cwd 变化清空,删除重建/符号链接/`apply_patch` 不记忆,
-   详见 §3.2。默认关闭:它换来的是少点几次,代价是同一文件之后的改动不再显形。
+   工具与路径 + 该文件 stat 指纹(`dev`、`ino`、`size`、`mtimeNs`、`ctimeNs`)」;每次命中前重新
+   `lstat`,任一字段变化即重新询问(包括删除重建复用 inode、文件被修改或刚获批的写入),cwd 变化清空,
+   符号链接/`apply_patch` 不记忆,详见 §3.2。默认关闭:它换来的是少点几次,代价是同一文件之后的
+   改动不再显形。
 5. **先让下游判,再问用户**。`next()` 先跑;如果下游已经 deny/cancel,原样返回,不弹窗。这与 auto-review
    的写法一致,避免覆盖别人的策略。**下游已经在 ask** 时保留它的 `reason` 与文案,只把本插件的预览追加到
    `displayReason`(否则 auto-review"审阅拒绝 → 请用户决定"的理由会被吞掉)。
@@ -122,14 +124,17 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 ```
 
 - **键**:`(session, tool, path, cwdHash, identity)`,只对 `write` / `edit` 生效;`apply_patch` 一次动多个
-  文件,永不记忆。`cwdHash` 是 `realpath(会话工作目录)` 的 SHA-256 前 16 位;`identity` 是目标文件
-  `lstat` 的 `dev:ino`(文件系统不提供 inode 时退化为 `size:mtime`;尚不存在的新文件绑定到父目录
-  `absent:<parent dev:ino>` 且首次写入落盘后身份变化,下一次会再问一次)。符号链接目标、目录、不可读
-  目标不产生 key。
+  文件,永不记忆。`cwdHash` 是 `realpath(会话工作目录)` 的 SHA-256 前 16 位;`identity` 是目标文件的
+  stat 指纹:`dev`、`ino`、`size`、`mtimeNs`、`ctimeNs` 五个字段(时间戳取文件系统实际记录的
+  精度),形如 `file:dev=…:ino=…:size=…:mtimeNs=…:ctimeNs=…`。不只取 `dev:ino`,因为 ext4 等 Linux
+  文件系统在 `unlink` 后会复用 inode 号,仅凭 `dev:ino` 无法区分删除重建前后的两个文件;`size` 与
+  时间戳补上这一盲区。尚不存在的新文件绑定到父目录的同一组指纹(`absent:dev=…`)且首次写入落盘后
+  身份由 `absent:` 变为 `file:`,下一次会再问一次。符号链接目标、目录、不可读目标不产生 key。
 - **命中前重新绑定**:每次 `next()` 返回 `allow` 后,才 `workingDirectory.ensure` + `realpath(cwd)` +
-  `lstat(target)` 重新算 key,再查 `allows(session, key)`;因此切换 cwd 后同一相对路径、文件被删除重建、
-  被替换成符号链接都会得到不同 key 而重新询问。`working-directory/change`(以及
-  `workspace-root/change`)事件到达时 `clearGrants` 还会清空该会话的授权与待定「记住」意图。
+  `lstat(target)` 重新算 key,再查 `allows(session, key)`;因此切换 cwd 后同一相对路径、文件被删除重建
+  (即使复用 inode)、被原地修改、或替换成符号链接都会得到不同 key 而重新询问。因为指纹含 `size` 与
+  时间戳,获批写入本身改变了目标,下一次对同一文件的写入也会重新询问。`working-directory/change`
+  (以及 `workspace-root/change`)事件到达时 `clearGrants` 还会清空该会话的授权与待定「记住」意图。
 - **`allowed-once` 不等于会话授权(M8)**:平台工具审批卡片只有「允许 / 拒绝」,`allowed-once` 是一次性
   放行;本插件不再把它自动升级。只有用户在卡片详情槽位显式勾选「记住这个工具与文件」——Host 经
   `writeGate.remember({ callId, remember })` 记下该 `callId` 的明确意图 —— 且当时
@@ -141,7 +146,11 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 - **内存态**:`WeakMap<session, Set<key>>`,会话销毁即可回收;按 sessionId 的授权索引与审计记录、预览缓存
   一起在平台 `session/disposed` 时由 `SessionLedger.forgetSession` 显式清理。重启/重载后重新询问
   (不落盘,失败方向安全)。
-- **残余**:`dev:ino` 理论上可能被文件系统复用(极端情况下删除重建拿到同一 inode);新文件首次写入后
+- **残余与取舍**:没有改用「内容摘要 + 路径」——那需要在每次命中前读完整个目标文件,而本插件对目标
+  的 I/O 有界(预览最多 96 KiB / 1.5 s);stat 指纹只多一次 `lstat`,对任意大小都是常数开销。代价是
+  指纹含 `size`/`mtimeNs`/`ctimeNs`:记住之后目标发生任何变化(包括刚获批的写入本身)下一次都会重新
+  询问,授权只在目标自批准后未被改动时命中。在时间戳粒度很粗的文件系统上,同一 inode、同大小、同
+  时间戳刻度内的不同内容重建理论上仍可能得到相同指纹(该威胁下需改用内容摘要)。新文件首次写入后
   身份从 `absent:` 变成 `file:` 会多问一次;检查 key 到工具体真正落盘之间仍有 TOCTOU 窗口(与平台
   pre-execute 自身一致);`remember` 与「允许」点击的竞态由 `recent` 短暂保留已 `allowed-once` 的
   callId 兜底,但只在显式勾选时生效。绑定读取 Host 本机 `realpath`/`lstat`;若会话运行在非本机执行
@@ -224,7 +233,7 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
 | 预览把库外文件内容带进审批条 | 只读工具自己要写的那个路径,且以会话工作目录为基准 | 读取失败/越界即回退;插件不遍历目录 |
 | `apply_patch` 多文件 | 逐路径白名单已支持;预览仍是补丁文本 | 未命中白名单即整体审批,并在首行列出涉及文件 |
 | 大文件 / 二进制 | 不做 diff | 摘要预览(行数/字节 + 前几行) |
-| 记忆授权后同路径静默通过 | 只有 `allowed-once` + 用户在卡片显式勾选「记住」+ `rememberApprovals` 开启才形成授权;键绑定会话 + `realpath(cwd)` 摘要 + 工具 + 路径 + 目标身份(`dev:ino`,退化 `size:mtime`) | 默认关闭;命中前重新 `lstat`;cwd 变化清空;删除重建/符号链接不命中;只记 `write`/`edit`,永不记 `apply_patch`;换会话或重启即失效;残余:inode 复用理论风险、新文件首次写入后会再问一次、检查到落盘的 TOCTOU |
+| 记忆授权后同路径静默通过 | 只有 `allowed-once` + 用户在卡片显式勾选「记住」+ `rememberApprovals` 开启才形成授权;键绑定会话 + `realpath(cwd)` 摘要 + 工具 + 路径 + 目标 stat 指纹(`dev`、`ino`、`size`、`mtimeNs`、`ctimeNs`) | 默认关闭;每次命中前重新 `lstat`,任一指纹字段变化即重新询问(含复用 inode 的删除重建、文件被修改、刚获批的写入);cwd 变化清空;符号链接不命中;只记 `write`/`edit`,永不记 `apply_patch`;换会话或重启即失效;残余:粗粒度时间戳 + 同 inode + 同大小的重建理论上仍可能同指纹、新文件首次写入后会再问一次、检查到落盘的 TOCTOU |
 | Remote 跨会话读取(owner 多会话) | 所有 `writeGate` 方法拒绝非 owner principal;但 `sessionId`/`callId` 由 owner 传入,`RemoteInvocation` 无会话身份 | 仅 owner 可达;不向非 owner 开放;若未来共享审计需平台会话级 Remote 绑定(M12 残余) |
 
 ## 6. 路线图

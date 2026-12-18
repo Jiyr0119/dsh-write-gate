@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.10.2** · 目标平台:**DSH 0.3.0-rc.1**
+> 基线:**v0.10.3** · 目标平台:**DSH 0.3.0-rc.1**
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 280 个用例 + host/client 双冒烟 |
+| 质量 | 288 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -82,6 +82,14 @@
   绑定因平台 `RemoteInvocation` 无会话身份而仍为残余(见 README 信任边界)。
 - 无障碍 AA:移除全部 `label-tertiary` 文本、状态色退出正文、错误/状态点与边线承载语义、
   Escape 收起行、空态/详情加载 live;测试 239 → 280,双冒烟覆盖显式记住与重建/cwd 变化。
+
+### 0.10.3 — 文件身份指纹化 · 规模 XS · ✅ v0.10.3
+
+- 文件身份从 `dev:ino` 收窄为 stat 指纹(`dev`、`ino`、`size`、`mtimeNs`、`ctimeNs`),每次命中前
+  重新 `lstat`,任一字段变化即视为不同文件并重新询问;修复 ext4 上 `unlink` 复用 inode 导致删除重建
+  仍命中旧授权的问题(CI 2 例失败);未存在的新文件绑定父目录 stat 指纹。
+- 测试改为确定性构造(改变 size / 显式 `utimes`),新增 mock stat 用例验证同 `dev:ino` 下 `size` /
+  `mtimeNs` / `ctimeNs` 变化仍重新询问;`280 → 288` 例,双冒烟与文档同步。
 
 ## 2. 路线图 / Roadmap
 
