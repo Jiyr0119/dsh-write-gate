@@ -155,7 +155,7 @@ describe('package manifest metadata', () => {
   it('keeps the version in sync with the changelog', () => {
     const heading = /^## \[([^\]]+)\]/mu.exec(read('CHANGELOG.md'))
     expect(heading?.[1]).toBe(manifest.version)
-    expect(manifest.version).toBe('0.10.3')
+    expect(manifest.version).toBe('0.10.4')
   })
 
   it('adds no runtime dependency', () => {

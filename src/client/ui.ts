@@ -516,14 +516,20 @@ export const CSS = `
 `
 
 /**
- * Publish the sheet, once per page.
+ * Publish the sheet, once per page, and refresh it in place after a hot update.
  *
- * Safe to call from `apply()`: a second call is a no-op, so a remount or a second plugin
- * instance cannot stack duplicate rules.
+ * The old `<style>` element outlives a client bundle hot-swap, so an id-only guard would
+ * keep the previous CSS in effect until a full page reload. When the tag exists but its
+ * text is stale, it is rewritten; a call with the current sheet is a no-op, so a remount
+ * or a second plugin instance cannot stack duplicate rules.
  */
 export function injectStyles(): void {
   if (typeof document === 'undefined') return
-  if (document.getElementById(STYLE_ID) !== null) return
+  const existing = document.getElementById(STYLE_ID)
+  if (existing !== null) {
+    if (existing.textContent !== CSS) existing.textContent = CSS
+    return
+  }
   const style = document.createElement('style')
   style.id = STYLE_ID
   style.textContent = CSS

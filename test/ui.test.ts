@@ -5,8 +5,75 @@
  * these two functions are what the panel and the diff render from, so they are tested here
  * rather than through a rendered component.
  */
-import { describe, expect, it } from 'vitest'
-import { CSS, diffStatText, entryKey, fill, outcomeTone } from '../src/client/ui'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CSS, diffStatText, entryKey, fill, injectStyles, outcomeTone } from '../src/client/ui'
+
+/** Minimal `<style>` element the fake document tracks. */
+interface FakeStyle {
+  tagName: string
+  id: string
+  textContent: string | null
+}
+
+/** A DOM stub just large enough for `injectStyles`: one head and style elements found by id. */
+function fakeDocument(initial: readonly FakeStyle[] = []): { doc: Document; styles: FakeStyle[] } {
+  const styles = [...initial]
+  const doc = {
+    getElementById: (id: string) => styles.find((style) => style.id === id) ?? null,
+    createElement: (tag: string): FakeStyle => ({ tagName: tag.toUpperCase(), id: '', textContent: null }),
+    head: {
+      appendChild: (style: FakeStyle): FakeStyle => {
+        styles.push(style)
+        return style
+      },
+    },
+  }
+  return { doc: doc as unknown as Document, styles }
+}
+
+describe('injectStyles', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('replaces a stale stylesheet in place when a hot update leaves the old tag behind', () => {
+    const stale = '.wg-stale-from-the-previous-bundle { color: red; }'
+    const { doc, styles } = fakeDocument([
+      { tagName: 'STYLE', id: 'dsh-write-gate-styles', textContent: stale },
+    ])
+    vi.stubGlobal('document', doc)
+
+    injectStyles()
+
+    expect(styles).toHaveLength(1)
+    expect(styles[0]?.id).toBe('dsh-write-gate-styles')
+    expect(styles[0]?.textContent).toBe(CSS)
+    expect(styles[0]?.textContent).not.toContain('wg-stale')
+
+    // Repeated calls stay idempotent: one tag, same sheet, nothing stacked.
+    injectStyles()
+    expect(styles).toHaveLength(1)
+    expect(styles[0]?.textContent).toBe(CSS)
+  })
+
+  it('creates and appends exactly one stylesheet when the page has none', () => {
+    const { doc, styles } = fakeDocument()
+    vi.stubGlobal('document', doc)
+
+    injectStyles()
+    injectStyles()
+
+    expect(styles).toHaveLength(1)
+    expect(styles[0]?.tagName).toBe('STYLE')
+    expect(styles[0]?.id).toBe('dsh-write-gate-styles')
+    expect(styles[0]?.textContent).toBe(CSS)
+  })
+
+  it('does not throw when there is no document', () => {
+    vi.stubGlobal('document', undefined)
+    expect(() => injectStyles()).not.toThrow()
+  })
+})
 
 describe('diffStatText', () => {
   it('drops a zero side, so an insertion is just +n', () => {

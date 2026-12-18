@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.4] - 2026-12-18
+
+### 修复 Fixed — 客户端热更新后旧样式滞留
+
+- **根因**:`src/client/ui.ts` 的 `injectStyles()` 只判断同 id 的 `<style>` 是否存在,存在即返回。
+  客户端 bundle 热更新后旧 `<style id="dsh-write-gate-styles">` 仍留在页面上,新 bundle 直接跳过,
+  CSS 改动要整页刷新才生效。类名是静态 `wg-*`,旧规则不会失效,表现为「旧样式滞留」而非丢样式。
+- **改法**:`injectStyles()` 找到同 id 标签时比较 `textContent` 与当前 `CSS`,不一致则原地替换;
+  不存在时才创建并 append。重复调用保持幂等,不堆叠标签;无 `document` 时仍直接返回、不抛错。
+- **测试**:`test/ui.test.ts` 新增 3 例(先红后绿):预置旧内容 style 标签后调用 `injectStyles()`,
+  断言 `textContent` 变为当前 `CSS`、标签仍唯一且重复调用不堆叠;无标签时创建唯一标签;
+  无 `document` 环境不抛错。测试总数 **288 → 291**;`build`、`typecheck`、`test`、`smoke` 全绿,
+  `lib/` 重建。版本升至 **0.10.4**。
+
 ## [0.10.3] - 2026-12-18
 
 ### 修复 Fixed — ext4 上「删除重建」仍命中旧授权(CI 2 例失败)

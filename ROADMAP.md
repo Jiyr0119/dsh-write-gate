@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.10.3** · 目标平台:**DSH 0.3.0-rc.1**
+> 基线:**v0.10.4** · 目标平台:**DSH 0.3.0-rc.1**
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 288 个用例 + host/client 双冒烟 |
+| 质量 | 291 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered
@@ -90,6 +90,14 @@
   仍命中旧授权的问题(CI 2 例失败);未存在的新文件绑定父目录 stat 指纹。
 - 测试改为确定性构造(改变 size / 显式 `utimes`),新增 mock stat 用例验证同 `dev:ino` 下 `size` /
   `mtimeNs` / `ctimeNs` 变化仍重新询问;`280 → 288` 例,双冒烟与文档同步。
+
+### 0.10.4 — 客户端样式热更新 · 规模 XS · ✅ v0.10.4
+
+- `injectStyles()` 在旧 `<style id="dsh-write-gate-styles">` 仍存在时改为比较并原地替换 `textContent`
+  为当前 `CSS`,不再因 id 存在直接返回;修复客户端 bundle 热更新后旧 CSS 滞留、需整页刷新才生效。
+  重复调用幂等不堆叠标签,无 `document` 不抛错。
+- `test/ui.test.ts` 新增 3 例(先红后绿)覆盖旧内容替换、标签唯一 / 重复调用不堆叠、无标签创建与
+  无 `document` 不抛错;`288 → 291` 例,构建、类型检查与双冒烟通过,`lib/` 重建。
 
 ## 2. 路线图 / Roadmap
 
