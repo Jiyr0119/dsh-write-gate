@@ -229,6 +229,8 @@ export interface PanelMessagesProps {
   readonly t: (key: string) => string
   /** Abort the running export. */
   readonly onCancel?: () => void
+  /** True when a previous audit snapshot is still on screen behind the failure. */
+  readonly stale?: boolean
 }
 
 /**
@@ -240,7 +242,7 @@ export interface PanelMessagesProps {
  * inserted node being missed.
  * @param props - error slots, export state, progress and locale lookup.
  */
-export function PanelMessages({ errors, exporting, progress, notice, t, onCancel }: PanelMessagesProps) {
+export function PanelMessages({ errors, exporting, progress, notice, t, onCancel, stale = false }: PanelMessagesProps) {
   const liveText = exporting
     ? progress === null ? t('tab.exporting') : fill(t('tab.exportProgress'), { done: progress.done, total: progress.total })
     : notice ?? ''
@@ -251,7 +253,7 @@ export function PanelMessages({ errors, exporting, progress, notice, t, onCancel
       </div>
       {errors.load === null ? null : (
         <p className="wg-msg wg-msg-bad" role="alert">
-          {errors.load}
+          {stale ? `${t('tab.stale')} · ${errors.load}` : errors.load}
         </p>
       )}
       {errors.export === null ? null : (
@@ -457,7 +459,7 @@ export function Panel({ sessionId, t }: PanelProps) {
 
       <GrantList grants={grants} t={t} onRevoke={revoke} />
 
-      <PanelMessages errors={errors} exporting={exporting} progress={progress} notice={notice} t={t} onCancel={cancelExport} />
+      <PanelMessages errors={errors} exporting={exporting} progress={progress} notice={notice} t={t} onCancel={cancelExport} stale={entries !== null} />
 
       {entries === null && errors.load === null ? (
         <p className="wg-msg" role="status">
