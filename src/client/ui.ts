@@ -386,7 +386,7 @@ export const CSS = `
   gap: 7px;
   margin: 6px 0 0;
   padding: 7px 9px;
-  border: 1px solid var(--dsw-alias-state-warn-primary, #b8860b);
+  border: 1px solid var(--dsw-alias-state-warn-primary, #f59e0b);
   border-radius: 8px;
   background: var(--dsw-alias-state-warn-tertiary, rgba(184,134,11,0.12));
   color: var(--dsw-alias-label-primary, inherit);

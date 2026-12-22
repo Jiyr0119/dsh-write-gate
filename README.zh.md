@@ -8,6 +8,7 @@
 [![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
 [![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
 ![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
 **DeepSeek Harness** 的写入前审批闸门。它挂在平台的 `tools/pre-execute` waterfall 上,在工具真正执行之前
