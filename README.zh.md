@@ -2,6 +2,14 @@
 
 [English](README.md) | **中文**
 
+<!-- badges:start -->
+[![License](https://img.shields.io/github/license/Jiyr0119/dsh-write-gate)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-write-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-write-gate/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
+[![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
+![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+<!-- badges:end -->
+
 **DeepSeek Harness** 的写入前审批闸门。它挂在平台的 `tools/pre-execute` waterfall 上,在工具真正执行之前
 把 `write` / `edit` / `apply_patch` 变成一次审批询问。
 

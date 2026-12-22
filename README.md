@@ -2,6 +2,14 @@
 
 **[English](README.md)** | [中文](README.zh.md)
 
+<!-- badges:start -->
+[![License](https://img.shields.io/github/license/Jiyr0119/dsh-write-gate)](LICENSE)
+[![CI](https://github.com/Jiyr0119/dsh-write-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/Jiyr0119/dsh-write-gate/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
+[![npm downloads](https://img.shields.io/npm/dt/@jiyr0119/dsh-write-gate)](https://www.npmjs.com/package/@jiyr0119/dsh-write-gate)
+![DSH](https://img.shields.io/badge/DSH-0.3.0--rc.x-4c8dff)
+<!-- badges:end -->
+
 A pre-write approval gate for the **DeepSeek Harness**. It hooks the platform's
 `tools/pre-execute` waterfall and turns `write` / `edit` / `apply_patch` into an approval question before
 the tool body runs.
