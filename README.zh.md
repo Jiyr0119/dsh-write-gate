@@ -224,6 +224,18 @@ pnpm screenshots # 用 lib/client.js 重新渲染 assets/screenshots/{en,zh}(用
   没有 diff 的条目数);需要让证据留存到会话之后,请在会话结束前导出。
 - 审批完全交给平台席位:如果会话的审批策略是 `never`,根本没有弹窗可弹,此时插件让行而不是把调用判死。
 
+<!-- family:start -->
+## DSH 插件系列
+
+同一作者（@jiyr0119）的其余插件（GitHub · npm）：
+
+- [任务舱 · Mission Deck](https://github.com/Jiyr0119/dsh-mission-deck) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-mission-deck) — 会话级任务卡：冻结验收、记录证据、stale 校验、关闭校验
+- [工作区文件检索 · Workspace Explorer](https://github.com/Jiyr0119/dsh-workspace-explorer) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-workspace-explorer) — 右侧栏文件树、搜索、@ 引用与冲突检测编辑
+- [Git 审阅 · Git Review](https://github.com/Jiyr0119/dsh-git-review) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-git-review) — 右侧栏逐文件 diff、按 hunk 暂存提交
+- [本地服务控制台 · Service Console](https://github.com/Jiyr0119/dsh-service-console) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-service-console) — 发现本地端口与服务，安全查看/停止/重启
+- [插件起步模板 · Plugin Starter](https://github.com/Jiyr0119/dsh-plugin-starter) · [npm](https://www.npmjs.com/package/@jiyr0119/dsh-plugin-starter) — 原生插件 Host/Client 脚手架与构建测试模板
+<!-- family:end -->
+
 ## 许可
 
 MIT © 2026 Jiyr0119
