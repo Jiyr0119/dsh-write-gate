@@ -92,6 +92,8 @@ const EN: Record<string, string> = {
   'config.unavailable': 'This deployment does not serve the write-gate settings namespace.',
   'guide.title': 'Write gate',
   'guide.description': 'What the gate asked, and what you decided.',
+  'star.ask': '⭐ Drop a Star if it helped — it makes the author\'s day',
+  'star.cta': '★ Give a Star',
 }
 
 /** Chinese copy. */
@@ -176,6 +178,8 @@ const ZH: Record<string, string> = {
   'config.unavailable': '当前部署没有提供 write-gate 设置命名空间。',
   'guide.title': '写入闸门',
   'guide.description': '闸门问过什么、你决定了什么。',
+  'star.ask': '⭐ 顺手留颗 Star，作者能高兴一整天',
+  'star.cta': '★ 给一颗 Star',
 }
 
 /** Dictionaries keyed by locale id. */

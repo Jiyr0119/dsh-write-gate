@@ -96,6 +96,35 @@ function errorId(name: string): string {
   return `wg-${name}-error`
 }
 
+/** This plugin's GitHub repository, the destination of the Star CTA. */
+const STAR_REPO_URL = 'https://github.com/Jiyr0119/dsh-write-gate'
+
+/**
+ * The standalone "give a Star" prompt at the bottom of the settings page.
+ *
+ * A plain external link: clicking it sends no request, writes no file and reaches no
+ * Remote. It is rendered outside the form so the form's width and gap do not box it in,
+ * and stays available in loading, unavailable and read-only states.
+ * @param props - locale lookup.
+ */
+function StarSection({ t }: { readonly t: (key: string) => string }) {
+  return (
+    <div className="wg-star-section">
+      <div className="wg-star-row">
+        <span className="wg-star-label">{t('star.ask')}</span>
+        <a
+          className="wg-star-link"
+          href={STAR_REPO_URL}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {t('star.cta')}
+        </a>
+      </div>
+    </div>
+  )
+}
+
 /** Props of the pure settings form. */
 export interface ConfigPanelViewProps {
   /** Current namespace snapshot. */
@@ -119,18 +148,30 @@ export interface ConfigPanelViewProps {
  *
  * Accessibility contract: loading is a `role="status"` region, a failed write is a
  * `role="alert"`, an out-of-range number carries `aria-invalid` + `aria-describedby` pointing
- * at its hint and error text, and the save confirmation is announced politely.
+ * at its hint and error text, and the save confirmation is announced politely. The
+ * standalone Star prompt follows the form (or the status message when there is no form),
+ * so it is never inside the save/error flow.
  * @param props - snapshot, messages, per-field errors and write callbacks.
  */
 export function ConfigPanelView({ snapshot, t, failure, notice, invalid, onToggle, onNumber }: ConfigPanelViewProps) {
   if (snapshot.status === 'loading') {
     return (
-      <p className="wg-msg" role="status" aria-live="polite">
-        {t('config.loading')}
-      </p>
+      <>
+        <p className="wg-msg" role="status" aria-live="polite">
+          {t('config.loading')}
+        </p>
+        <StarSection t={t} />
+      </>
     )
   }
-  if (snapshot.status === 'unavailable') return <p className="wg-msg">{t('config.unavailable')}</p>
+  if (snapshot.status === 'unavailable') {
+    return (
+      <>
+        <p className="wg-msg">{t('config.unavailable')}</p>
+        <StarSection t={t} />
+      </>
+    )
+  }
 
   const disabled = !snapshot.writable
 
@@ -189,26 +230,29 @@ export function ConfigPanelView({ snapshot, t, failure, notice, invalid, onToggl
   }
 
   return (
-    <div className="wg-form">
-      <p className="wg-note" style={{ marginTop: 0 }}>
-        {t('config.autosave')}
-      </p>
-      {checkbox('enabled', t('config.enabled'), t('config.enabledHint'), field(snapshot, 'enabled') === true)}
-      {checkbox('rememberApprovals', t('config.remember'), t('config.rememberHint'), field(snapshot, 'rememberApprovals') === true)}
-      {number('previewChars', t('config.previewChars'), t('config.previewCharsHint'), Number(field(snapshot, 'previewChars') ?? 400), 80, 4000)}
-      {number('detailChars', t('config.detailChars'), t('config.detailCharsHint'), Number(field(snapshot, 'detailChars') ?? 4000), 400, 20000)}
-      <p className="wg-note">{t('config.note')}</p>
-      {disabled ? <p className="wg-note">{t('config.readonly')}</p> : null}
-      {/* Always mounted: a live region must exist before its text changes to be announced. */}
-      <div className="wg-sr-only" role="status" aria-live="polite">
-        {notice ?? ''}
-      </div>
-      {failure === null ? null : (
-        <p className="wg-msg wg-msg-bad" role="alert">
-          {failure}
+    <>
+      <div className="wg-form">
+        <p className="wg-note" style={{ marginTop: 0 }}>
+          {t('config.autosave')}
         </p>
-      )}
-    </div>
+        {checkbox('enabled', t('config.enabled'), t('config.enabledHint'), field(snapshot, 'enabled') === true)}
+        {checkbox('rememberApprovals', t('config.remember'), t('config.rememberHint'), field(snapshot, 'rememberApprovals') === true)}
+        {number('previewChars', t('config.previewChars'), t('config.previewCharsHint'), Number(field(snapshot, 'previewChars') ?? 400), 80, 4000)}
+        {number('detailChars', t('config.detailChars'), t('config.detailCharsHint'), Number(field(snapshot, 'detailChars') ?? 4000), 400, 20000)}
+        <p className="wg-note">{t('config.note')}</p>
+        {disabled ? <p className="wg-note">{t('config.readonly')}</p> : null}
+        {/* Always mounted: a live region must exist before its text changes to be announced. */}
+        <div className="wg-sr-only" role="status" aria-live="polite">
+          {notice ?? ''}
+        </div>
+        {failure === null ? null : (
+          <p className="wg-msg wg-msg-bad" role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
+      <StarSection t={t} />
+    </>
   )
 }
 
@@ -231,7 +275,14 @@ export function ConfigPanel({ t, view, form }: ConfigPanelProps) {
   if (view === 'summary') return <span>{t('config.summary')}</span>
   // Read-only degradation: no writable form to drive, so say the namespace is not served
   // instead of throwing out of the render (which would blank the Plugins page).
-  if (face === undefined) return <p className="wg-msg">{t('config.unavailable')}</p>
+  if (face === undefined) {
+    return (
+      <>
+        <p className="wg-msg">{t('config.unavailable')}</p>
+        <StarSection t={t} />
+      </>
+    )
+  }
 
   const write = (name: string, value: unknown): void => {
     setFailure(null)

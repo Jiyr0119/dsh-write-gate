@@ -1,6 +1,6 @@
 # Roadmap
 
-> 基线:**v0.10.4** · 目标平台:**DSH 0.3.0-rc.1**
+> 基线:**v0.10.9** · 目标平台:**DSH 0.3.0-rc.1**
 
 本文件只写**已核对平台能力**的条目。所有结论来自 `dsh-tools` / `dsh-experimental-auto-review` 的源码,
 不是推测;推测项会显式标注。
@@ -17,7 +17,7 @@
 | 预览 | `write` / `edit` 读当前文件后渲染行级 unified diff(≤96 KiB、≤1.5 s,失败即回退摘要);标题只放一行摘要,diff 走详情槽位 |
 | 失败方向 | 没有 approval 服务、没有 agent,或审批策略为 `never` 时**让行**,不 fail-closed;自身从不 `deny` |
 | 浏览器半区 | 审计 tab(`sidebar.right.pane.tab`)+ 审批卡片 diff 详情(`conversation.approval.detail`)+ 行配置页(`plugins.row.config`);审计与详情只读,经自建 `writeGate` Remote,配置经平台 `configForms` |
-| 质量 | 291 个用例 + host/client 双冒烟 |
+| 质量 | 298 个用例 + host/client 双冒烟 |
 | 发布 | 0.2.0 起 tag 驱动(OIDC trusted publishing + provenance) |
 
 ## 1. 已交付 / Delivered

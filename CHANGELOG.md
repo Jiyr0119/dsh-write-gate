@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.10.9] - 2026-12-25
+
+**设置页新增「给一颗 Star」引导。** 设置页 `ConfigPanelView` 底部（表单与错误提示之后）新增独立 Star 区：一行本地化提示 `star.ask` + 外链 CTA `star.cta`，指向本仓库 GitHub 主页并在新标签页打开（`target="_blank"` / `rel="noreferrer"`）；纯前端外链，不发请求、不写文件、不触发 Remote，加载中、命名空间不可用与只读降级时同样可见。样式加在 `src/client/ui.ts` 的 `wg-star-*` 规则中，沿用现有设计 token，窄宽度可换行，CTA 带 `:focus-visible` 焦点环。中英词典补充 `star.ask` / `star.cta`；`README.md` 与 `README.zh.md` 顶部新增居中 Star CTA。测试新增 7 例（Star CTA 渲染与属性、位置、中文词典、各状态可见性、词典文案、样式与 README CTA），总数 **291 → 298**；`build`、`typecheck`、`test`、`smoke` 通过。
+
 ## [0.10.8] - 2026-12-25
 
 **适配 DSH 0.3.0-rc.5（适配最新 RC）。** 平台 devDependency `@deepseek-ai/dsh-typert-protocol` 升到 `^0.3.0-rc.5`；核对 rc.4→rc.5 的 Host 事件、审批席位、客户端槽位与 Typert Remote 契约，本插件用到的接口无变化；`engines.dsh` 保持 `^0.3.0-rc.1`（接受 0.3.0-rc.5）。`build`、`typecheck`、`test`（291 例）、`smoke` 通过。

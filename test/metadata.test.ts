@@ -155,7 +155,7 @@ describe('package manifest metadata', () => {
   it('keeps the version in sync with the changelog', () => {
     const heading = /^## \[([^\]]+)\]/mu.exec(read('CHANGELOG.md'))
     expect(heading?.[1]).toBe(manifest.version)
-    expect(manifest.version).toBe('0.10.8')
+    expect(manifest.version).toBe('0.10.9')
   })
 
   it('adds no runtime dependency', () => {
@@ -240,5 +240,25 @@ describe('icon and feature image', () => {
   it('draws a 640x300 text-free feature image within the size budget', () => {
     const preview = expectSvg('docs/preview.svg', 640, 300)
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(1024 * 1024)
+  })
+})
+
+describe('README star CTA', () => {
+  it('puts a centered Star CTA linking to this repository above the body of both READMEs', () => {
+    const cases = [
+      ['README.md', '⭐ If you find this useful, give it a Star — it makes the author\'s day', '★ Give a Star', 'A pre-write approval gate'],
+      ['README.zh.md', '⭐ 顺手留颗 Star，作者能高兴一整天', '行，给你一颗 Star', '**DeepSeek Harness** 的写入前审批闸门'],
+    ] as const
+    for (const [file, ask, cta, body] of cases) {
+      const readme = read(file)
+      const block = /<p align="center">\n\s+⭐[^\n]*\n<\/p>/u.exec(readme)?.[0] ?? ''
+      expect(block, file).toContain(ask)
+      expect(block, file).toContain('href="https://github.com/Jiyr0119/dsh-write-gate"')
+      expect(block, file).toContain(`>${cta}</a>`)
+      expect(block, file).not.toContain('dsh-workspace-explorer')
+      // The prompt sits after the badges block and before the body copy.
+      expect(readme.indexOf(block), file).toBeGreaterThan(readme.indexOf('<!-- badges:end -->'))
+      expect(readme.indexOf(block), file).toBeLessThan(readme.indexOf(body))
+    }
   })
 })

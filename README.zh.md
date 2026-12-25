@@ -11,6 +11,10 @@
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
+<p align="center">
+  ⭐ 顺手留颗 Star，作者能高兴一整天 &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-write-gate">行，给你一颗 Star</a>
+</p>
+
 **DeepSeek Harness** 的写入前审批闸门。它挂在平台的 `tools/pre-execute` waterfall 上,在工具真正执行之前
 把 `write` / `edit` / `apply_patch` 变成一次审批询问。
 

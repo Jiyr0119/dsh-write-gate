@@ -11,6 +11,10 @@
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
 <!-- badges:end -->
 
+<p align="center">
+  ⭐ If you find this useful, give it a Star — it makes the author's day &nbsp;·&nbsp; <a href="https://github.com/Jiyr0119/dsh-write-gate">★ Give a Star</a>
+</p>
+
 A pre-write approval gate for the **DeepSeek Harness**. It hooks the platform's
 `tools/pre-execute` waterfall and turns `write` / `edit` / `apply_patch` into an approval question before
 the tool body runs.

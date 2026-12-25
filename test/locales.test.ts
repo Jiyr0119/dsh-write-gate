@@ -66,4 +66,11 @@ describe('client dictionaries', () => {
     expect(placeholders(DICTS.en['detail.truncatedFiles'] ?? '')).toEqual(['{shown}', '{total}'])
     expect(placeholders(DICTS.zh['detail.truncatedFiles'] ?? '')).toEqual(['{shown}', '{total}'])
   })
+
+  it('ships the Star prompt copy in both languages', () => {
+    expect(DICTS.en['star.ask']).toBe('⭐ Drop a Star if it helped — it makes the author\'s day')
+    expect(DICTS.en['star.cta']).toBe('★ Give a Star')
+    expect(DICTS.zh['star.ask']).toBe('⭐ 顺手留颗 Star，作者能高兴一整天')
+    expect(DICTS.zh['star.cta']).toBe('★ 给一颗 Star')
+  })
 })

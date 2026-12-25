@@ -426,7 +426,7 @@ export const CSS = `
 .wg-plain-line { white-space: pre; min-width: max-content; }
 
 @media (prefers-reduced-motion: reduce) {
-  .wg-icon, .wg-chev, .wg-check-input { transition: none; }
+  .wg-icon, .wg-chev, .wg-check-input, .wg-star-link { transition: none; }
 }
 
 /* ---------- approval card: explicit remember opt-in ---------- */
@@ -513,6 +513,58 @@ export const CSS = `
 .wg-input:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff); outline-offset: 1px; }
 .wg-input:disabled { opacity: 0.55; }
 .wg-note { margin: 8px 0 0; font-size: 11px; color: var(--dsw-alias-label-secondary, inherit); }
+
+/* ---------- star prompt ---------- */
+/* A plain external link, independent of the form above it. It wraps on narrow sidebars
+   (the container can be 320px wide or less) instead of scrolling horizontally, and it is
+   never part of the save/error flow. Text stays label-primary so it clears AA; the
+   business token only colours the hover border and the focus ring. */
+.wg-star-section {
+  max-width: 560px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.16));
+}
+.wg-star-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.wg-star-label {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary, inherit);
+  overflow-wrap: anywhere;
+}
+.wg-star-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.34));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary, inherit);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.wg-star-link:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.10));
+  border-color: var(--dsw-alias-state-business-primary, #4c8dff);
+}
+.wg-star-link:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, #4c8dff);
+  outline-offset: 1px;
+}
 `
 
 /**

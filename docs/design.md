@@ -170,7 +170,8 @@ ctx.on('session/event', (session, event) => grants.observe(session, event))
    `stats.entriesWithoutPreview` 直接标出没有 diff 的条目数。导出期间显示 `已取 N/总数` 并可取消
    (`AbortSignal` 停止继续调度;取消不下载文件)。
 1.5 **行配置页**(`plugins.row.config`,0.6.2):经平台 `configForms` 读写 `enabled` / `rememberApprovals` /
-   两个预算,写入 profile 的 Cordis patch;没有设置服务的组合退回手改 patch。
+   两个预算,写入 profile 的 Cordis patch;没有设置服务的组合退回手改 patch。0.10.9 起页面底部附一条
+   纯外链 Star 引导(`star.ask` / `star.cta`,新标签页打开本仓库 GitHub 主页),不发请求、不写文件、不触发 Remote。
 2. **审批卡片里的 diff 详情**(`conversation.approval.detail`):`ui-approval` 的 `ApprovalCard` 在有
    `callId` 时会 `renderSlot('conversation.approval.detail', { callId })`(`src/client/ApprovalCard.tsx`),
    `slots.ts` 也声明了这个 child(`kind: 'single'`,`scope: 'session'`)。详情组件拿 `callId` 调

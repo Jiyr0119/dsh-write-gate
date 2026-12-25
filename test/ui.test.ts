@@ -194,3 +194,13 @@ describe('stylesheet / AA targets', () => {
     expect(CSS).toMatch(/\.wg-msg-bad \{[^}]*border-left: 2px solid var\(--dsw-alias-state-error-primary/u)
   })
 })
+
+describe('star prompt styles', () => {
+  it('styles the Star section with wg tokens, narrow-width wrapping and a visible focus ring', () => {
+    expect(CSS).toMatch(/\.wg-star-section \{[^}]*border-top: 1px solid var\(--dsw-alias-border-l1/u)
+    expect(CSS).toMatch(/\.wg-star-row \{[^}]*flex-wrap: wrap/u)
+    expect(CSS).toMatch(/\.wg-star-label \{[^}]*color: var\(--dsw-alias-label-primary/u)
+    expect(CSS).toMatch(/\.wg-star-link \{[^}]*color: var\(--dsw-alias-label-primary/u)
+    expect(CSS).toMatch(/\.wg-star-link:focus-visible \{[^}]*outline: 2px solid var\(--dsw-alias-state-business-primary/u)
+  })
+})
