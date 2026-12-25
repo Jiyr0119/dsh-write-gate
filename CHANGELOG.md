@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.10.8] - 2026-12-25
+
+**适配 DSH 0.3.0-rc.5（适配最新 RC）。** 平台 devDependency `@deepseek-ai/dsh-typert-protocol` 升到 `^0.3.0-rc.5`；核对 rc.4→rc.5 的 Host 事件、审批席位、客户端槽位与 Typert Remote 契约，本插件用到的接口无变化；`engines.dsh` 保持 `^0.3.0-rc.1`（接受 0.3.0-rc.5）。`build`、`typecheck`、`test`（291 例）、`smoke` 通过。
+
 ## [0.10.7] - 2026-12-22
 
 **适配 DSH 0.3.0-rc.4（适配最新 RC）。** 平台 devDependency 升到 DSH 0.3.0-rc.4；测试与类型检查通过。
